@@ -85,3 +85,15 @@ def find_station(stations: list[Station], text: str) -> Station | None:
             if s.name == cand:
                 return s
     return None
+
+
+def direction_to(stations: list[Station], from_cd: str, to_cd: str, loop: bool) -> Station | None:
+    """from에서 to로 갈 때 탈 방향의 다음 역. 순환선은 더 짧은 쪽."""
+    i, k = _index(stations, from_cd), _index(stations, to_cd)
+    if i is None or k is None or i == k:
+        return None
+    n = len(stations)
+    if loop:
+        step = 1 if (k - i) % n <= (i - k) % n else -1
+        return stations[(i + step) % n]
+    return stations[i + 1] if k > i else stations[i - 1]

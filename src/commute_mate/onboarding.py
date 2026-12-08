@@ -1,6 +1,10 @@
 """온보딩 대화 흐름. 상태는 dict(draft)로 들고 다니며 store에 그대로 저장한다.
 
-board → (line) → direction → alight → distance → confirm_times/(times_custom) → depart_time → weekdays → baseline → summary
+board → (line) → direction → alight → [transfer → transfer_time] → distance → confirm_times/(times_custom)
+      → depart_time → weekdays → baseline → summary
+
+하차역이 고른 호선에 없으면 역 이름 검색으로 그 역의 호선들을 찾고, 두 호선에 같은 이름으로 있는 역을
+환승역 후보로 보여 준다(한 번 갈아타는 경로까지).
 """
 
 from __future__ import annotations
@@ -17,7 +21,8 @@ from commute_mate.domain.onboarding import (
     parse_weekdays,
     walk_run_from_distance,
 )
-from commute_mate.domain.stations import LOOP_LINES, Station, find_station, neighbors, path_between
+from commute_mate.domain.stations import LOOP_LINES, Station, direction_to, find_station, neighbors, path_between
+from commute_mate.seoul.errors import SeoulUnavailable
 
 Buttons = list[list[tuple[str, str]]]
 
@@ -42,6 +47,19 @@ def _mmss(sec: int) -> str:
     return f"{round(sec / 60)}분"
 
 
+def _too_far(path: list, stations: list, loop: bool) -> bool:
+    return loop and len(path) - 1 > len(stations) // 2
+
+
+def _brief(path: list[Station]) -> list[dict]:
+    return [{"cd": s.cd, "name": s.name} for s in path]
+
+
+def _parse_minutes(text: str) -> int | None:
+    t = (text or "").strip().removesuffix("분").strip()
+    return int(t) * 60 if t.isdigit() and 1 <= int(t) <= 20 else None
+
+
 class Onboarding:
     def __init__(self, directory: Directory):
         self.dir = directory
@@ -62,6 +80,17 @@ class Onboarding:
             )
         if step == "alight":
             return Reply("어디서 내리세요? 역 이름을 보내 주세요.")
+        if step == "transfer":
+            return Reply(
+                f"{draft['dest_name']}까지는 갈아타야 해요. 어디서 갈아타세요?",
+                [[(f"{o['t_name']}에서 {_line_label(o['line'])} ({o['n1']}+{o['n2']}정거장)", f"xfer:{i}")] for i, o in enumerate(draft["xfer_options"])],
+            )
+        if step == "transfer_time":
+            leg2 = draft["leg2"]
+            return Reply(
+                f"{draft['alight_name']}에서 갈아타는 데 몇 분 걸려요? (열차에서 내려 {_line_label(leg2['line'])} 승강장까지)",
+                [[("2분", "xmin:2"), ("3분", "xmin:3"), ("4분", "xmin:4"), ("5분", "xmin:5")]],
+            )
         if step == "distance":
             return Reply(
                 "집에서 역까지 거리는요? 버튼을 고르거나 직접 보내 주세요. (예: 650m, 1.2km)",
@@ -88,10 +117,19 @@ class Onboarding:
             )
         if step == "summary":
             days = "".join(DAYS[d] for d in draft["weekdays"])
+            leg2 = draft.get("leg2")
+            xfer = ""
+            if leg2:
+                st2 = leg2["stations"]
+                xfer = (
+                    f"· {draft['alight_name']}에서 {_line_label(leg2['line'])} 갈아타기 ({_mmss(leg2['transfer_s'])}) → "
+                    f"{st2[-1]['name']} ({st2[1]['name']} 방면, {len(st2) - 1}정거장)\n"
+                )
             return Reply(
                 (
                     f"이렇게 저장할게요.\n"
                     f"· {_line_label(draft['line'])} {draft['board_name']} → {draft['alight_name']} ({draft['next_name']} 방면, {len(draft['stations']) - 1}정거장)\n"
+                    f"{xfer}"
                     f"· 집 → 승강장: 걸어서 {_mmss(draft['walk_s'])}, 뛰면 {_mmss(draft['run_s'])}\n"
                     f"· 출근: {days} {draft['depart_time']} (15분 전에 먼저 알려 드려요)"
                 ),
@@ -148,17 +186,93 @@ class Onboarding:
         d["step"] = "alight"
         return d, self.prompt(d), None
 
+    def _wrong_way(self, d: dict, name: str) -> Reply:
+        return Reply(
+            f"{d['next_name']} 방면으로는 {name}에 가기 어려워요. 반대 방향이 더 가까울 수 있어요. 방향을 다시 고르려면 '처음부터'를 눌러 주세요.",
+            [[("처음부터", "restart")]],
+        )
+
     async def _on_alight(self, d: dict, inp: str):
+        d.pop("leg2", None)
+        d.pop("xfer_options", None)
+        d["step"] = "alight"
         stations = await self.dir.stations(d["line"])
         target = find_station(stations, inp)
         if target is None:
-            return d, Reply(f"{_line_label(d['line'])}에서 '{inp}' 역을 찾지 못했어요. 갈아타지 않고 가는 역만 지원해요. 다시 보내 주세요."), None
+            return await self._transfer_options(d, inp, stations)
         loop = d["line"] in LOOP_LINES
         path = path_between(stations, d["board_cd"], d["next_cd"], target.cd, loop=loop)
-        if path is None or (loop and len(path) - 1 > len(stations) // 2):
-            return d, Reply(f"{d['next_name']} 방면으로는 {target.name}에 가기 어려워요. 반대 방향이 더 가까울 수 있어요. 방향을 다시 고르려면 '처음부터'를 눌러 주세요.", [[("처음부터", "restart")]]), None
+        if path is None or _too_far(path, stations, loop):
+            return d, self._wrong_way(d, target.name), None
         d["alight_cd"], d["alight_name"] = target.cd, target.name
-        d["stations"] = [{"cd": s.cd, "name": s.name} for s in path]
+        d["stations"] = _brief(path)
+        d["step"] = "distance"
+        return d, self.prompt(d), None
+
+    async def _transfer_options(self, d: dict, inp: str, stations1: list[Station]):
+        """하차역이 다른 호선이면 한 번 갈아타는 경로 후보를 만든다."""
+        dests = [s for s in await self.dir.find(inp) if s.line != d["line"]]
+        if not dests:
+            return d, Reply(f"'{inp}' 역을 찾지 못했어요. 역 이름을 다시 보내 주세요. (예: 강남)"), None
+        loop1 = d["line"] in LOOP_LINES
+        options, behind, failed = [], False, None
+        for dest in dests:
+            try:
+                st2 = await self.dir.stations(dest.line)
+            except SeoulUnavailable as e:  # 한 호선만 안 되면 그 호선만 건너뛴다
+                failed = e
+                continue
+            by_name2 = {s.name: s for s in st2}
+            loop2 = dest.line in LOOP_LINES
+            for t1 in stations1:
+                t2 = by_name2.get(t1.name)
+                if t2 is None or t1.cd == d["board_cd"] or t2.cd == dest.cd:
+                    continue
+                p1 = path_between(stations1, d["board_cd"], d["next_cd"], t1.cd, loop=loop1)
+                if p1 is None or _too_far(p1, stations1, loop1):
+                    behind = True
+                    continue
+                nxt2 = direction_to(st2, t2.cd, dest.cd, loop=loop2)
+                p2 = path_between(st2, t2.cd, nxt2.cd, dest.cd, loop=loop2) if nxt2 else None
+                if p2 is None:
+                    continue
+                options.append({
+                    "line": dest.line, "t_cd": t1.cd, "t_name": t1.name, "stations1": _brief(p1), "stations2": _brief(p2),
+                    "n1": len(p1) - 1, "n2": len(p2) - 1,
+                })
+        if not options and failed is not None and not behind:
+            raise failed
+        if not options:
+            if behind:
+                return d, self._wrong_way(d, "갈아탈 역"), None
+            return d, Reply(f"{_line_label(d['line'])}에서 {dests[0].name}까지 한 번 갈아타서 가는 길을 찾지 못했어요. 다른 역을 보내 주세요."), None
+        options.sort(key=lambda o: (o["n1"] + o["n2"], o["n2"]))
+        d["xfer_options"] = options[:4]
+        d["dest_name"] = dests[0].name
+        d["step"] = "transfer"
+        return d, self.prompt(d), None
+
+    async def _on_transfer(self, d: dict, inp: str):
+        opts = d.get("xfer_options") or []
+        i = int(inp[5:]) if inp.startswith("xfer:") and inp[5:].isdigit() else -1
+        if not 0 <= i < len(opts):
+            return await self._on_alight(d, inp)  # 다른 역 이름을 보냈으면 하차역부터 다시
+        o = opts[i]
+        d["alight_cd"], d["alight_name"], d["stations"] = o["t_cd"], o["t_name"], o["stations1"]
+        st2 = o["stations2"]
+        d["leg2"] = {
+            "line": o["line"], "board_cd": st2[0]["cd"], "next_cd": st2[1]["cd"], "alight_cd": st2[-1]["cd"], "stations": st2,
+            "transfer_s": 180,
+        }
+        d.pop("xfer_options", None)
+        d["step"] = "transfer_time"
+        return d, self.prompt(d), None
+
+    async def _on_transfer_time(self, d: dict, inp: str):
+        sec = int(inp[5:]) * 60 if inp.startswith("xmin:") and inp[5:].isdigit() else _parse_minutes(inp)
+        if not sec:
+            return d, Reply("갈아타는 데 걸리는 시간을 분으로 보내 주세요. (예: 3)", self.prompt(d).buttons), None
+        d["leg2"]["transfer_s"] = sec
         d["step"] = "distance"
         return d, self.prompt(d), None
 
@@ -213,7 +327,9 @@ class Onboarding:
         if inp != "save":
             return d, self.prompt(d), None
         tag = await self.dir.inout(d["line"], d["board_cd"], d["next_cd"])
-        if tag is None:
+        leg2 = d.get("leg2")
+        tag2 = await self.dir.inout(leg2["line"], leg2["board_cd"], leg2["next_cd"]) if leg2 and tag is not None else None
+        if tag is None or (leg2 and tag2 is None):
             return d, Reply("시간표에서 방향을 확인하지 못했어요. 잠시 뒤 '저장'을 다시 눌러 주세요.", [[("저장", "save"), ("처음부터", "restart")]]), None
         route = {
             "line": d["line"],
@@ -230,5 +346,7 @@ class Onboarding:
             "weekdays": d["weekdays"],
             "baseline": d["baseline"],
         }
+        if leg2:
+            route["leg2"] = {**leg2, "inout_tag": tag2, "updn_line": UPDN_FOR_INOUT[tag2]}
         d["step"] = "done"
         return d, Reply("저장했어요. 테스트 알림을 보낼게요."), route

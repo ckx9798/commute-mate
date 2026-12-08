@@ -85,3 +85,35 @@ def test_cancel_from_active():
 def test_expire_only_before_riding():
     assert apply(s(State.PINGED), Ev.EXPIRE, now=1)[0].state is State.EXPIRED
     assert apply(s(State.RIDING), Ev.EXPIRE, now=1)[0].state is State.RIDING
+
+
+# ---- 환승 ----
+
+def test_transfer_moves_to_second_leg_with_new_version():
+    out, changed = apply(s(State.ALIGHTING, train_key="6005@100", acked=True, countdown_msg_id=7, judge_seq=2, version=1), Ev.TRANSFER, now=500)
+    assert changed and out.state is State.TRANSFERRING and out.leg == 1 and out.xfer_at == 500
+    assert out.version == 2 and out.train_key is None and out.target_key is None
+    assert not out.acked and out.countdown_msg_id is None and out.judge_seq == 0
+
+
+def test_transfer_only_once_from_first_leg():
+    out, changed = apply(s(State.RIDING, leg=1), Ev.TRANSFER, now=5)
+    assert not changed and out.state is State.RIDING
+
+
+def test_boarding_second_leg_keeps_leg():
+    for ev in (Ev.AUTO_BOARD, Ev.BOARD):
+        out, changed = apply(s(State.TRANSFERRING, leg=1, target_key="5001@9"), ev, now=9, train_key="5001@9")
+        assert changed and out.state is State.RIDING and out.leg == 1 and out.train_key == "5001@9"
+
+
+def test_transferring_can_retarget_cancel_and_expire():
+    assert apply(s(State.TRANSFERRING, leg=1), Ev.RETARGET, now=1, train_key="k")[0].target_key == "k"
+    assert apply(s(State.TRANSFERRING, leg=1), Ev.CANCEL, now=1)[0].state is State.CANCELLED
+    assert apply(s(State.TRANSFERRING, leg=1), Ev.EXPIRE, now=1)[0].state is State.EXPIRED
+    assert not apply(s(State.TRANSFERRING, leg=1), Ev.SKIP, now=1)[1]
+
+
+def test_go_after_expired_transfer_starts_over_from_first_leg():
+    out, changed = apply(s(State.EXPIRED, leg=1, xfer_at=500), Ev.GO, now=900)
+    assert changed and out.state is State.DEPARTING and out.leg == 0 and out.xfer_at is None

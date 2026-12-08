@@ -36,9 +36,25 @@ def build_schedules():
     return sched
 
 
+# 신림선 일부: 406 신림 → 407 서원 → 408 서울대벤처타운 (2호선 신림에서 갈아탐)
+SL_NAMES = {404: "보라매공원", 405: "당곡", 406: "신림", 407: "서원", 408: "서울대벤처타운", 409: "관악산"}
+LINE_SL = [Station(f"4{fr}", SL_NAMES.get(fr, f"S{fr}"), str(fr), "신림선") for fr in range(401, 410)]
+
+
+def build_sl_schedules():
+    """열차 40ii: 신림 도착 08:20 + 5분×i, 정차 30초. 하류 역마다 +2분."""
+    sched = {f"4{fr}": [] for fr in SL_NAMES}
+    for i in range(10):
+        board_arr = H(8, 20) + 300 * i
+        for fr in SL_NAMES:
+            arr = board_arr + (fr - 406) * 120
+            sched[f"4{fr}"].append(TrainStop(f"40{i:02d}", arr, arr + 30))
+    return sched
+
+
 class FakeTimetables:
     def __init__(self):
-        self.sched = build_schedules()
+        self.sched = {**build_schedules(), **build_sl_schedules()}
 
     async def stops(self, cd, week, inout):
         return self.sched.get(cd, [])
@@ -47,14 +63,17 @@ class FakeTimetables:
 class FakePositions:
     def __init__(self):
         self.rows = []
+        self.by_line: dict[str, list] = {}
+        self.lines: list[str] = []
         self.fail = False
         self.calls = 0
 
     async def fetch(self, line_name):
         self.calls += 1
+        self.lines.append(line_name)
         if self.fail:
             raise SeoulUnavailable("ERROR-336")
-        return self.rows
+        return self.by_line.get(line_name, self.rows)
 
 
 class FakeDirectory:
@@ -63,7 +82,7 @@ class FakeDirectory:
         return [s for s in LINE if s.name == q]
 
     async def stations(self, line):
-        return LINE
+        return LINE_SL if line == "신림선" else LINE
 
     async def inout(self, line, board_cd, next_cd):
         return 1
@@ -73,6 +92,15 @@ ROUTE = {
     "line": "02호선", "board_cd": "0234", "next_cd": "0233", "alight_cd": "0230", "inout_tag": 1, "updn_line": "0",
     "stations": [{"cd": f"0{fr}", "name": NAMES[fr]} for fr in (234, 233, 232, 231, 230)],
     "distance_m": 600, "walk_s": 480, "run_s": 300, "depart_time": "08:10", "weekdays": [0, 1, 2, 3, 4], "baseline": "3-5",
+}
+
+
+ROUTE_X = {
+    **ROUTE,
+    "leg2": {
+        "line": "신림선", "board_cd": "4406", "next_cd": "4407", "alight_cd": "4408", "inout_tag": 1, "updn_line": "0",
+        "stations": [{"cd": f"4{fr}", "name": SL_NAMES[fr]} for fr in (406, 407, 408)], "transfer_s": 180,
+    },
 }
 
 
@@ -364,3 +392,132 @@ async def test_go_without_train_info_tells_user_once():
     await eng.tick()
     await eng.tick()
     assert sum("열차 정보를" in t for t in msgr.texts(USER)) == 1
+
+
+# ---- 환승 (2호선 신도림 → 신림 → 신림선 서울대벤처타운) ----
+
+@pytest.fixture
+def xenv(env):
+    eng, store, msgr, clock, pos = env
+    store.save_route(USER, ROUTE_X)
+    return env
+
+
+async def test_transfer_morning_without_realtime(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 5))
+    assert any("서울대벤처타운까지 챙겨" in t for t in msgr.texts(USER))
+    await eng.on_callback(USER, cb_for(msgr, "go"))
+    # 1구간: 08:16 열차 → 신림 08:24 도착. 환승 3분 → 08:27 이후 첫 신림선 열차는 08:30(4002), 서울대벤처타운 08:34(안전 여유 30초 → 08:33)
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 18))
+    boarded = [t for t in msgr.texts(USER) if t.startswith("✅")]
+    assert len(boarded) == 1 and "신림에서 신림선 갈아타기 → 서울대벤처타운 08:33쯤 도착" in boarded[0]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 24, 15))
+    assert any("신림선으로 갈아탈 준비" in t for t in msgr.texts(USER))
+    assert M.END not in msgr.texts(USER)
+    assert session(store).leg == 0
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    s = session(store)
+    assert s.state is State.TRANSFERRING and s.leg == 1 and s.xfer_at == H(8, 24)
+    guide = [t for t in msgr.texts(USER) if t.startswith("🔁")]
+    assert len(guide) == 1
+    assert "신림에서 신림선 갈아타기 (서원 방면)" in guide[0] and "08:30 열차를 타세요 · 다음 08:35" in guide[0]
+    assert "서울대벤처타운 08:33 도착 예정" in guide[0]
+    # 2구간: 08:30:30 출발 + 60초 뒤 자동 탑승
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 32))
+    s = session(store)
+    assert s.state in (State.RIDING, State.ALIGHTING) and s.leg == 1 and s.train_key.startswith("4002@")
+    assert any(t.startswith("✅ 08:30 열차(4002호)") for t in msgr.texts(USER))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 36))
+    texts = msgr.texts(USER)
+    assert any("서울대벤처타운이에요. 내릴 준비" in t for t in texts)
+    assert texts.count(M.END) == 1 and texts[-1] == M.END
+    assert session(store).state is State.DONE
+
+
+async def test_tap_during_transfer_boards_second_line_train(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    assert session(store).state is State.TRANSFERRING
+    # 뛰어서 08:25:30 열차(4001)를 탄 경우: 승강장에 있던 열차를 고른다
+    clock.set(kst(2026, 12, 9, 8, 26))
+    await eng.on_text(USER, "탔어요")
+    s = session(store)
+    assert s.state is State.RIDING and s.leg == 1 and s.train_key.startswith("4001@")
+
+
+async def test_next_train_during_transfer(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    await eng.on_callback(USER, cb_for(msgr, "next"))
+    guide = [x for x in msgr.sent if x.text.startswith("🔁")]
+    assert len(guide) == 1 and "08:35 열차를 타세요" in guide[0].edits[-1]  # 같은 안내를 고쳐 쓴다
+    assert session(store).target_key.startswith("4003@")
+
+
+async def test_second_leg_uses_its_own_line_realtime(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    assert session(store).state is State.TRANSFERRING
+    pos.fail = False
+    pos.by_line["신림선"] = []
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 30, 45))
+    assert session(store).state is State.TRANSFERRING
+    # 4002가 신림을 08:30:40에 출발한 것이 신림선 위치에 찍힌다 → 시간표 대체 판정(08:31:30)보다 먼저 탑승 처리
+    pos.by_line["신림선"] = [{"updnLine": "0", "statnId": "1077000406", "statnNm": "신림", "trainNo": "4002", "trainSttus": "2", "recptnDt": "2026-12-09 08:30:40"}]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 31, 15))
+    s = session(store)
+    assert s.state is State.RIDING and s.leg == 1 and s.train_key.startswith("4002@")
+    assert "신림선" in pos.lines
+
+
+async def test_start_blocked_while_transferring(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    await eng.on_text(USER, "/start")
+    assert "다시 등록할 수 없어요" in msgr.texts(USER)[-1]
+
+
+async def test_tap_after_transfer_guide_expired_boards_second_line(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    s = session(store)
+    from dataclasses import replace as _r
+    store.save_session(_r(s, state=State.EXPIRED))  # 환승 안내가 시간 초과로 끝난 상태
+    clock.set(kst(2026, 12, 9, 8, 36))
+    await eng.on_text(USER, "탔어요")
+    s = session(store)
+    assert s.state is State.RIDING and s.leg == 1 and s.train_key.startswith("40")
+
+
+async def test_short_second_leg_skips_first_alight_alert_already_due_at_boarding(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    leg2 = {**ROUTE_X["leg2"], "alight_cd": "4409", "stations": [{"cd": f"4{fr}", "name": SL_NAMES[fr]} for fr in (406, 407, 408, 409)]}
+    store.save_route(USER, {**ROUTE_X, "leg2": leg2})
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    # 2구간 08:30:30 출발 → 관악산 08:36 (안전 여유 → 08:35:30). 탑승 처리 08:31:30이면 1차(08:30:30) 시각이 이미 지났다
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 37))
+    texts = msgr.texts(USER)
+    boarded2 = [t for t in texts if t.startswith("✅ 08:30")][0]
+    assert "첫 알림 08:33" in boarded2
+    assert not any(t.startswith("🔔 곧 관악산") for t in texts)
+    assert any("관악산이에요. 내릴 준비" in t for t in texts) and texts[-1] == M.END

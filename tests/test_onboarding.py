@@ -59,17 +59,22 @@ def test_inout_none_when_no_common_train():
 
 LINE2 = [Station(f"0{fr}", n, str(fr), "02호선") for fr, n in [(232, "구로디지털단지"), (233, "대림"), (234, "신도림"), (235, "문래")]]
 LINE1 = [Station("1006", "영등포", "139", "01호선"), Station("1007", "신도림", "140", "01호선"), Station("1008", "구로", "141", "01호선")]
+LINE7 = [Station(f"2{fr}", n, str(fr), "07호선") for fr, n in [(741, "대림"), (742, "남구로"), (743, "가산디지털단지")]]
 
 
 class FakeDirectory:
+    def __init__(self):
+        self.inout_calls = []
+
     async def find(self, name):
         q = name.strip().removesuffix("역")
-        return [s for s in LINE1 + LINE2 if s.name == q]
+        return [s for s in LINE1 + LINE2 + LINE7 if s.name == q]
 
     async def stations(self, line):
-        return {"02호선": LINE2, "01호선": LINE1}[line]
+        return {"02호선": LINE2, "01호선": LINE1, "07호선": LINE7}[line]
 
     async def inout(self, line, board_cd, next_cd):
+        self.inout_calls.append((line, board_cd, next_cd))
         return 1
 
 
@@ -133,3 +138,96 @@ async def test_restart_from_summary():
 async def test_unexpected_input_repeats_question():
     draft, reply, _ = await run(["신도림", "아무말"])
     assert draft["step"] == "line" and isinstance(reply, Reply)
+
+
+# ---- 환승 ----
+
+XFER = ["신도림", "line:02호선", "dir:0233", "가산디지털단지"]
+
+
+async def test_typo_alight_is_not_called_other_line():
+    draft, reply, _ = await run(["신도림", "line:02호선", "dir:0233", "가산디지털단"])
+    assert draft["step"] == "alight" and "찾지 못했어요" in reply.text and "갈아타" not in reply.text
+
+
+async def test_other_line_alight_offers_transfer_stations():
+    draft, reply, _ = await run(XFER)
+    assert draft["step"] == "transfer"
+    assert "가산디지털단지까지는 갈아타야" in reply.text
+    labels = [label for row in reply.buttons for label, _ in row]
+    assert labels == ["대림에서 7호선 (1+2정거장)"]
+
+
+async def test_transfer_route_is_saved_with_second_leg():
+    _, reply, route = await run(XFER + ["xfer:0", "xmin:3", "dist:600", "times:ok", "8:10", "days:weekdays", "base:0", "save"])
+    assert route["line"] == "02호선" and route["alight_cd"] == "0233"
+    assert [s["name"] for s in route["stations"]] == ["신도림", "대림"]
+    leg2 = route["leg2"]
+    assert leg2["line"] == "07호선" and leg2["board_cd"] == "2741" and leg2["next_cd"] == "2742" and leg2["alight_cd"] == "2743"
+    assert [s["name"] for s in leg2["stations"]] == ["대림", "남구로", "가산디지털단지"]
+    assert leg2["transfer_s"] == 180 and leg2["inout_tag"] == 1 and leg2["updn_line"] == "0"
+
+
+async def test_transfer_shows_in_summary_and_checks_both_directions():
+    ob = Onboarding(FakeDirectory())
+    d = ob.start()
+    for inp in XFER + ["xfer:0", "xmin:3", "dist:600", "times:ok", "8:10", "days:weekdays"]:
+        d, reply, _ = await ob.handle(d, inp)
+    d, reply, _ = await ob.handle(d, "base:0")
+    assert "대림에서 7호선 갈아타기 (3분) → 가산디지털단지 (남구로 방면, 2정거장)" in reply.text
+    await ob.handle(d, "save")
+    assert ob.dir.inout_calls == [("02호선", "0234", "0233"), ("07호선", "2741", "2742")]
+
+
+async def test_transfer_minutes_typed():
+    draft, reply, _ = await run(XFER + ["xfer:0", "4분"])
+    assert draft["step"] == "distance" and draft["leg2"]["transfer_s"] == 240
+    draft, reply, _ = await run(XFER + ["xfer:0", "많이"])
+    assert draft["step"] == "transfer_time"
+
+
+async def test_transfer_station_behind_chosen_direction_asks_direction_again():
+    draft, reply, _ = await run(["신도림", "line:02호선", "dir:0235", "가산디지털단지"])
+    assert draft["step"] == "alight" and "방향" in reply.text
+
+
+async def test_typing_another_station_at_transfer_step_restarts_alight():
+    draft, _, _ = await run(XFER + ["대림"])
+    assert draft["step"] == "distance" and "leg2" not in draft and draft["alight_cd"] == "0233"
+
+
+async def test_transfer_options_skip_line_whose_station_list_fails():
+    from commute_mate.seoul.errors import SeoulUnavailable
+
+    class Flaky(FakeDirectory):
+        async def find(self, name):
+            found = await super().find(name)
+            return found + [Station("K999", name.removesuffix("역"), "999", "경의선")] if found else found
+
+        async def stations(self, line):
+            if line == "경의선":
+                raise SeoulUnavailable("ERROR-500")
+            return await super().stations(line)
+
+    ob = Onboarding(Flaky())
+    d = ob.start()
+    for inp in XFER:
+        d, reply, _ = await ob.handle(d, inp)
+    assert d["step"] == "transfer" and [l for row in reply.buttons for l, _ in row] == ["대림에서 7호선 (1+2정거장)"]
+
+
+async def test_transfer_lookup_error_surfaces_when_every_line_fails():
+    from commute_mate.seoul.errors import SeoulUnavailable
+
+    class Down(FakeDirectory):
+        async def stations(self, line):
+            if line != "02호선":
+                raise SeoulUnavailable("ERROR-500")
+            return await super().stations(line)
+
+    ob = Onboarding(Down())
+    d = ob.start()
+    for inp in XFER[:-1]:
+        d, _, _ = await ob.handle(d, inp)
+    with pytest.raises(SeoulUnavailable):
+        await ob.handle(d, XFER[-1])

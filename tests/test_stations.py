@@ -54,3 +54,22 @@ def test_find_station_strips_suffix():
     assert find_station(st, "신도림역").name == "신도림"
     assert find_station(st, " 강남 ").name == "강남"
     assert find_station(st, "없는역") is None
+
+
+# ---- 환승: 갈아탄 역에서 하차역으로 가는 방향 ----
+
+def test_direction_to_on_straight_line_follows_station_order():
+    from commute_mate.domain.stations import direction_to
+
+    line5 = [Station(f"2{fr}", n, str(fr), "05호선") for fr, n in [(526, "여의도"), (527, "여의나루"), (528, "마포"), (529, "공덕"), (530, "애오개")]]
+    assert direction_to(line5, "2529", "2526", loop=False).name == "마포"
+    assert direction_to(line5, "2526", "2529", loop=False).name == "여의나루"
+    assert direction_to(line5, "2529", "2529", loop=False) is None
+
+
+def test_direction_to_on_loop_takes_shorter_way():
+    from commute_mate.domain.stations import direction_to
+
+    st = line2()
+    assert direction_to(st, "0234", "0230", loop=True).fr == "233"  # 신도림 → 신림: 4정거장 쪽
+    assert direction_to(st, "0202", "0242", loop=True).fr == "201"  # 을지로입구 → 242: 순환을 넘는 쪽이 짧다

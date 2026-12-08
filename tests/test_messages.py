@@ -43,3 +43,30 @@ def test_countdown_offers_earlier_run_option():
 def test_boarded_mentions_earlier_train_when_possible():
     t = M.boarded("auto", H(8, 16), "2104", "신림", eta=H(8, 23, 30), first_alert=H(8, 18, 30), basis="tt", delay=0, earlier_arr=H(8, 12))
     assert "08:12" in t and "[이전 열차 탔어요]" in t
+
+
+def test_station_particle_follows_last_syllable():
+    assert "곧 여의도예요" in M.alight1("여의도", remaining=3, eta=H(8, 50), basis="tt", delay=0)
+    assert "다음 역이 여의도예요" in M.alight2("여의도", remaining=1, eta=H(8, 50), now=H(8, 48))
+    assert "곧 공덕이에요" in M.alight1("공덕", remaining=3, eta=H(8, 40), basis="tt", delay=0)
+
+
+def test_transfer_station_alerts_say_transfer_not_alight():
+    a1 = M.alight1("공덕", remaining=3, eta=H(8, 40), basis="tt", delay=0, transfer="5호선")
+    assert "5호선" in a1 and "갈아탈" in a1
+    a2 = M.alight2("공덕", remaining=1, eta=H(8, 40), now=H(8, 38), transfer="5호선")
+    assert "5호선으로 갈아탈 준비" in a2 and "내릴 준비" not in a2
+
+
+def test_transfer_guide_names_train_next_and_arrival():
+    t = M.transfer("공덕", "5호선", "마포", target_arr=H(8, 44), next_arr=H(8, 48), dest="여의도", dest_eta=H(8, 50), basis="tt", delay=0)
+    assert "공덕에서 5호선" in t and "마포 방면" in t and "08:44 열차" in t and "다음 08:48" in t and "여의도 08:50" in t
+
+
+def test_boarded_first_leg_mentions_transfer_plan():
+    t = M.boarded("auto", H(8, 11), "6005", "공덕", eta=H(8, 39, 30), first_alert=H(8, 34, 30), basis="tt", delay=0, transfer=("5호선", "여의도", H(8, 50)))
+    assert "공덕에서 5호선" in t and "여의도 08:50" in t
+
+
+def test_line_particle_ro_after_vowel():
+    assert "공항철도로 갈아탈 준비" in M.alight2("홍대입구", remaining=1, eta=H(8, 40), now=H(8, 38), transfer="공항철도")

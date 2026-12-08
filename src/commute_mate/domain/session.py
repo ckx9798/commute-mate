@@ -1,6 +1,8 @@
 """하루 출근 세션의 상태 전이 (순수 함수).
 
    IDLE ─(핑)─▶ PINGED ─GO─▶ DEPARTING ─AUTO_BOARD/BOARD─▶ RIDING ─ALIGHT_PHASE─▶ ALIGHTING ─ARRIVE─▶ DONE
+                                                       환승 경로의 1구간: RIDING/ALIGHTING ─TRANSFER─▶ TRANSFERRING
+                                                       (leg=1, version+1) ─AUTO_BOARD/BOARD─▶ RIDING(2구간) ─ … ─▶ DONE
                   │            │ RETARGET(목표 변경)            │ NEXT_BOARDED(열차 변경, version+1)   ACK: 반복만 중지
                   │            └─SKIP─▶ SKIPPED                 └ BOARD: 자동 탑승 확인(tap)
                   ├─SKIP─▶ SKIPPED     SKIPPED/EXPIRED ─GO/BOARD─▶ 구제
@@ -18,6 +20,7 @@ class State(str, Enum):
     DEPARTING = "departing"
     RIDING = "riding"
     ALIGHTING = "alighting"
+    TRANSFERRING = "transferring"
     DONE = "done"
     SKIPPED = "skipped"
     EXPIRED = "expired"
@@ -35,10 +38,11 @@ class Ev(str, Enum):
     ACK = "ack"
     ALIGHT_PHASE = "alight_phase"
     ARRIVE = "arrive"
+    TRANSFER = "transfer"
     EXPIRE = "expire"
 
 
-ACTIVE = {State.PINGED, State.DEPARTING, State.RIDING, State.ALIGHTING}
+ACTIVE = {State.PINGED, State.DEPARTING, State.RIDING, State.ALIGHTING, State.TRANSFERRING}
 PRE_RIDE = {State.PINGED, State.DEPARTING}
 RIDE = {State.RIDING, State.ALIGHTING}
 TERMINAL = {State.DONE, State.CANCELLED}
@@ -60,6 +64,8 @@ class Session:
     countdown_msg_id: int | None = None
     judge_seq: int = 0
     earlier_key: str | None = None
+    leg: int = 0  # 0: 첫 구간, 1: 갈아탄 뒤 구간
+    xfer_at: int | None = None  # 환승역 도착 시각(운행일 초)
 
 
 def apply(s: Session, ev: Ev, now: int, train_key: str | None = None) -> tuple[Session, bool]:
@@ -67,16 +73,16 @@ def apply(s: Session, ev: Ev, now: int, train_key: str | None = None) -> tuple[S
     if st in TERMINAL:
         return s, False
     if ev is Ev.GO and st in (State.PINGED, State.SKIPPED, State.EXPIRED):
-        return replace(s, state=State.DEPARTING, left_home_at=now, target_key=None, target_judgment=None), True
+        return replace(s, state=State.DEPARTING, left_home_at=now, target_key=None, target_judgment=None, leg=0, xfer_at=None), True
     if ev is Ev.BOARD:
-        if st in (State.PINGED, State.DEPARTING, State.SKIPPED, State.EXPIRED):
+        if st in (State.PINGED, State.DEPARTING, State.SKIPPED, State.EXPIRED, State.TRANSFERRING):
             return replace(s, state=State.RIDING, board_mode="tap", train_key=train_key or s.target_key), True
         if st in RIDE:
             return replace(s, board_mode="tap", train_key=train_key or s.train_key), True
         return s, False
-    if ev is Ev.AUTO_BOARD and st is State.DEPARTING:
+    if ev is Ev.AUTO_BOARD and st in (State.DEPARTING, State.TRANSFERRING):
         return replace(s, state=State.RIDING, board_mode="auto", train_key=train_key), True
-    if ev is Ev.RETARGET and st is State.DEPARTING and train_key:
+    if ev is Ev.RETARGET and st in (State.DEPARTING, State.TRANSFERRING) and train_key:
         return replace(s, target_key=train_key, target_judgment=None), True
     if ev is Ev.NEXT_BOARDED and st in RIDE and train_key:
         return replace(s, state=State.RIDING, train_key=train_key, version=s.version + 1, acked=False), True
@@ -90,6 +96,11 @@ def apply(s: Session, ev: Ev, now: int, train_key: str | None = None) -> tuple[S
         return replace(s, state=State.ALIGHTING), True
     if ev is Ev.ARRIVE and st in RIDE:
         return replace(s, state=State.DONE), True
-    if ev is Ev.EXPIRE and st in PRE_RIDE:
+    if ev is Ev.TRANSFER and st in RIDE and s.leg == 0:
+        return replace(
+            s, state=State.TRANSFERRING, leg=1, xfer_at=now, version=s.version + 1, train_key=None, target_key=None,
+            target_judgment=None, board_mode=None, acked=False, countdown_msg_id=None, judge_seq=0, earlier_key=None,
+        ), True
+    if ev is Ev.EXPIRE and (st in PRE_RIDE or st is State.TRANSFERRING):
         return replace(s, state=State.EXPIRED), True
     return s, False
