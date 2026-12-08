@@ -35,38 +35,38 @@ tests/               pytest (실제 API 응답 샘플은 tests/fixtures)
 | 서울 열린데이터 **일반 인증키** | data.seoul.go.kr 로그인 → 인증키 신청 |
 | 서울 열린데이터 **실시간 지하철 인증키** | 같은 사이트에서 "실시간 지하철" 인증키를 따로 신청 (일반 키와 다름) |
 
-## 집 Windows 데스크탑에 설치하기
+## 실행
 
-### 1. Windows 설정 (한 번만)
+운영은 사용자의 다른 맥(항상 켜 둠)에서 **Hermes Agent 플러그인**으로 돌립니다. 플러그인 레포(`commute-mate-hermes`)가 이 레포를 엔진으로 불러와 Hermes 텔레그램 게이트웨이에 붙입니다(설계 진행 중). 아래 단독 실행은 플러그인 준비 전이나 Hermes가 말썽일 때 쓰는 비상용입니다.
 
-1. **절전 끄기**: 설정 → 시스템 → 전원 → 화면 끄기만 허용하고 "절전 모드"는 **안 함**
-2. **Docker Desktop 설치**: docker.com에서 Docker Desktop for Windows 설치(WSL2 사용). 설정 → General → **Start Docker Desktop when you sign in** 켜기
-3. **자동 로그인**: `Win + R` → `netplwiz` → "사용자 이름과 암호를 입력해야 이 컴퓨터를 사용할 수 있음" 해제. Docker Desktop은 로그인해야 뜹니다
-4. **업데이트 재부팅 시간 피하기**: 설정 → Windows 업데이트 → 고급 옵션 → 사용 시간 **05:00 ~ 23:00**
-5. **정전 후 자동 켜짐**(가능하면): BIOS의 "Restore on AC Power Loss" = Power On
-6. **시간 동기화**: 설정 → 시간 및 언어 → "자동으로 시간 설정" 켜짐 확인
+**같은 봇 토큰은 한 곳에서만 메시지를 받을 수 있습니다.** 단독 봇과 Hermes 게이트웨이를 동시에 켜면 단독 봇이 충돌(Conflict)을 감지하고 스스로 꺼집니다. 하나를 끄고 다른 하나를 켜세요.
 
-### 2. 봇 띄우기
+### 1. 맥 잠들지 않게 하기 (한 번만)
 
-PowerShell에서:
-
-```powershell
-# 압축본을 풀어 둔 폴더로 이동
-cd C:\commute-mate
-
-# 설정 파일 만들기
-copy .env.example .env
-notepad .env     # TELEGRAM_BOT_TOKEN, SEOUL_GENERAL_KEY, SEOUL_REALTIME_KEY 입력. ALLOWED_CHAT_IDS는 일단 비워 둠
-
-docker compose up -d --build
-docker compose logs -f     # "봇 시작"이 보이면 성공 (Ctrl+C로 로그 보기만 종료)
+```bash
+sudo pmset -c sleep 0 disksleep 0   # 충전기에 꽂혀 있으면 잠들지 않음 (화면만 꺼짐)
+sudo pmset -a disablesleep 1        # 노트북이면: 뚜껑을 닫아도 잠들지 않음 (되돌리기: 0)
+sudo pmset -a autorestart 1         # 데스크탑 맥이면: 정전 뒤 자동으로 켜짐
+pmset -g | grep -E "SleepDisabled|^ sleep"   # 확인
 ```
+
+시스템 설정 → 일반 → 소프트웨어 업데이트 → 자동 업데이트(ⓘ)에서 "macOS 업데이트 설치"를 끕니다. 밤사이 업데이트 재시작을 막기 위해서입니다.
+
+### 2. 단독 봇 띄우기 (비상용)
+
+```bash
+uv sync --no-dev
+cp .env.example .env    # TELEGRAM_BOT_TOKEN, SEOUL_GENERAL_KEY, SEOUL_REALTIME_KEY 입력. ALLOWED_CHAT_IDS는 일단 비워 둠
+caffeinate -is uv run python -m commute_mate.main    # "봇 시작"이 로그에 보이면 성공
+```
+
+Docker로도 띄울 수 있습니다: `docker compose up -d --build` (데이터는 `commute-data` 볼륨).
 
 ### 3. 허용할 사람 등록 (chat_id)
 
 1. `ALLOWED_CHAT_IDS`가 비어 있으면 **설정 모드**입니다. 본인과 지인이 각각 봇에 `/start`를 보내면 봇이 "이 대화의 chat_id는 ○○"라고 답합니다.
 2. `.env`에 넣습니다: `ALLOWED_CHAT_IDS=지인ID,내ID`, `DEV_CHAT_ID=내ID`
-3. `docker compose up -d` 로 다시 시작합니다. 개발자 chat에 "봇이 시작됐어요"가 오면 성공입니다.
+3. 봇을 다시 시작합니다. 개발자 chat에 "봇이 시작됐어요"가 오면 성공입니다.
 
 ### 4. 지인 온보딩
 
@@ -79,20 +79,8 @@ docker compose logs -f     # "봇 시작"이 보이면 성공 (Ctrl+C로 로그 
 ### 업데이트와 되돌리기
 
 - **평일 07:30~09:30에는 업데이트·재시작하지 마세요.** 출근 세션 중 재시작하면 알림이 밀릴 수 있습니다.
-- 업데이트: 새 압축본으로 파일을 덮어쓴 뒤 `docker compose up -d --build`. 데이터(`commute-data` 볼륨)는 그대로 남습니다.
-- 되돌리기: 이전 압축본으로 덮어쓰고 같은 명령.
-
-### Docker 없이 실행하기 (Docker가 안 될 때)
-
-```powershell
-# uv 설치: https://docs.astral.sh/uv/
-cd C:\commute-mate
-uv sync --no-dev
-$env:DB_PATH="C:\commute-mate\data\commute.db"; $env:LOCK_PATH="C:\commute-mate\data\bot.lock"
-uv run python -m commute_mate.main
-```
-
-이 경우 재부팅 후 자동 실행은 작업 스케줄러에 "로그온할 때" 위 명령을 등록해서 처리합니다.
+- 업데이트: `git pull` 뒤 봇을 다시 시작합니다. 데이터(`DB_PATH`의 SQLite 파일)는 그대로 남습니다.
+- 되돌리기: 이전 커밋으로 `git checkout` 뒤 다시 시작합니다.
 
 ## 개발
 
