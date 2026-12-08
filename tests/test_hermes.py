@@ -35,11 +35,11 @@ def test_claims_text(env, chat, text, want):  # noqa: F811
 
 def test_claims_text_onboarding(env):  # noqa: F811
     eng, store, *_ = env
-    assert not eng.claims_text(USER, "월곡")
+    assert not eng.claims_text(USER, "신도림")
     store.save_onboarding(USER, {"step": "board"})
-    assert eng.claims_text(USER, "월곡")  # 등록 중 입력은 엔진으로
+    assert eng.claims_text(USER, "신도림")  # 등록 중 입력은 엔진으로
     store.save_onboarding(USER, {"step": "done"})
-    assert not eng.claims_text(USER, "월곡")
+    assert not eng.claims_text(USER, "신도림")
 
 
 def test_claims_text_idle_onboarding_released(env):  # noqa: F811
@@ -47,7 +47,7 @@ def test_claims_text_idle_onboarding_released(env):  # noqa: F811
     store.save_onboarding(USER, {"step": "board"})
     old = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     store.db.execute("UPDATE onboarding SET updated_at=?", (old,))
-    assert not eng.claims_text(USER, "월곡")  # 방치된 등록은 on_text도 버린다
+    assert not eng.claims_text(USER, "신도림")  # 방치된 등록은 on_text도 버린다
 
 
 async def test_claimed_text_matches_on_text(env):  # noqa: F811
