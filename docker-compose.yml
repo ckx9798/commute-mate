@@ -1,0 +1,21 @@
+name: commute-mate
+services:
+  bot:
+    build: .
+    image: commute-mate:latest
+    container_name: commute-mate
+    restart: always
+    env_file: .env
+    environment:
+      DB_PATH: /data/commute.db
+      LOCK_PATH: /data/bot.lock
+    volumes:
+      - commute-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  commute-data:

@@ -1,0 +1,87 @@
+import pytest
+
+from commute_mate.domain.session import Ev, Session, State, apply
+
+
+def s(state, **kw):
+    base = dict(id=1, chat_id=10, date="2026-12-09", state=state)
+    base.update(kw)
+    return Session(**base)
+
+
+def test_go_starts_departing_and_records_time():
+    out, changed = apply(s(State.PINGED), Ev.GO, now=100)
+    assert changed and out.state is State.DEPARTING and out.left_home_at == 100
+
+
+def test_go_rescues_skipped_and_expired():
+    for st in (State.SKIPPED, State.EXPIRED):
+        out, _ = apply(s(st), Ev.GO, now=5)
+        assert out.state is State.DEPARTING
+
+
+def test_second_go_is_ignored():
+    out, changed = apply(s(State.DEPARTING, left_home_at=1), Ev.GO, now=50)
+    assert not changed and out.left_home_at == 1
+
+
+def test_board_from_departing_is_tap():
+    out, _ = apply(s(State.DEPARTING), Ev.BOARD, now=9, train_key="2138@100")
+    assert out.state is State.RIDING and out.board_mode == "tap" and out.train_key == "2138@100"
+
+
+def test_board_after_auto_confirms_without_changing_train_when_none_given():
+    out, changed = apply(s(State.RIDING, board_mode="auto", train_key="2138@100"), Ev.BOARD, now=9)
+    assert changed and out.board_mode == "tap" and out.train_key == "2138@100"
+
+
+def test_auto_board_only_from_departing():
+    out, _ = apply(s(State.DEPARTING), Ev.AUTO_BOARD, now=9, train_key="X")
+    assert out.state is State.RIDING and out.board_mode == "auto"
+    out2, changed = apply(s(State.PINGED), Ev.AUTO_BOARD, now=9, train_key="X")
+    assert not changed and out2.state is State.PINGED
+
+
+def test_next_boarded_switches_train_and_bumps_version():
+    out, _ = apply(s(State.ALIGHTING, version=2, train_key="A", acked=True), Ev.NEXT_BOARDED, now=9, train_key="B")
+    assert out.state is State.RIDING and out.train_key == "B" and out.version == 3 and out.acked is False
+
+
+def test_retarget_in_departing():
+    out, changed = apply(s(State.DEPARTING, target_key="A"), Ev.RETARGET, now=9, train_key="B")
+    assert changed and out.target_key == "B" and out.state is State.DEPARTING
+
+
+def test_skip_only_before_riding():
+    assert apply(s(State.PINGED), Ev.SKIP, now=1)[0].state is State.SKIPPED
+    assert apply(s(State.DEPARTING), Ev.SKIP, now=1)[0].state is State.SKIPPED
+    assert apply(s(State.RIDING), Ev.SKIP, now=1)[0].state is State.RIDING
+
+
+def test_ack_marks_acked():
+    out, _ = apply(s(State.ALIGHTING), Ev.ACK, now=1)
+    assert out.acked and out.state is State.ALIGHTING
+
+
+def test_alight_phase_and_arrive():
+    out, _ = apply(s(State.RIDING), Ev.ALIGHT_PHASE, now=1)
+    assert out.state is State.ALIGHTING
+    out2, _ = apply(out, Ev.ARRIVE, now=2)
+    assert out2.state is State.DONE
+
+
+@pytest.mark.parametrize("st", [State.DONE, State.CANCELLED])
+@pytest.mark.parametrize("ev", list(Ev))
+def test_terminal_states_absorb_everything(st, ev):
+    out, changed = apply(s(st), ev, now=1, train_key="X")
+    assert not changed and out.state is st
+
+
+def test_cancel_from_active():
+    for st in (State.PINGED, State.DEPARTING, State.RIDING, State.ALIGHTING):
+        assert apply(s(st), Ev.CANCEL, now=1)[0].state is State.CANCELLED
+
+
+def test_expire_only_before_riding():
+    assert apply(s(State.PINGED), Ev.EXPIRE, now=1)[0].state is State.EXPIRED
+    assert apply(s(State.RIDING), Ev.EXPIRE, now=1)[0].state is State.RIDING

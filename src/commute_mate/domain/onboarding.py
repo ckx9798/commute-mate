@@ -1,0 +1,73 @@
+"""온보딩 입력 파싱과 계산 (순수 함수)."""
+
+from __future__ import annotations
+
+import re
+
+from commute_mate.domain.timetable import TrainStop
+
+WALK_M_PER_MIN = 72
+RUN_M_PER_MIN = 150
+PLATFORM_WALK_S = 120
+PLATFORM_RUN_S = 90
+DAYS = "월화수목금토일"
+
+# 시간표 INOUT_TAG ↔ 실시간 updnLine (D0-1에서 실제 열차로 확인할 가정)
+UPDN_FOR_INOUT = {1: "0", 2: "1"}
+
+
+def parse_depart_time(text: str) -> str | None:
+    t = (text or "").strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", t) or re.fullmatch(r"(\d{1,2})시\s*(?:(\d{1,2})분)?", t)
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2) or 0)
+    if h > 23 or mi > 59:
+        return None
+    return f"{h:02d}:{mi:02d}"
+
+
+def parse_distance(text: str) -> int | None:
+    t = (text or "").strip().lower().replace(" ", "")
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)(km|m)?", t)
+    if not m:
+        return None
+    v = float(m.group(1)) * (1000 if m.group(2) == "km" else 1)
+    meters = int(round(v))
+    return meters if 0 < meters <= 5000 else None
+
+
+def walk_run_from_distance(meters: int) -> tuple[int, int]:
+    walk = round(meters / WALK_M_PER_MIN * 60) + PLATFORM_WALK_S
+    run = round(meters / RUN_M_PER_MIN * 60) + PLATFORM_RUN_S
+    return walk, run
+
+
+def parse_two_minutes(text: str) -> tuple[int, int] | None:
+    nums = re.findall(r"\d+", text or "")
+    if len(nums) != 2:
+        return None
+    walk, run = int(nums[0]) * 60, int(nums[1]) * 60
+    if not (0 < run <= walk <= 60 * 60):
+        return None
+    return walk, run
+
+
+def parse_weekdays(text: str) -> list[int] | None:
+    days = sorted({DAYS.index(ch) for ch in (text or "") if ch in DAYS})
+    return days or None
+
+
+def inout_from_timetables(board: dict[int, list[TrainStop]], nxt: dict[int, list[TrainStop]]) -> int | None:
+    """승차역 출발 후 10분 안에 '다음 역'에 도착하는 같은 열차가 있는 방향 태그."""
+    for tag in (1, 2):
+        arrivals = {}
+        for s in nxt.get(tag, []):
+            if s.arr is not None:
+                arrivals.setdefault(s.train_no, []).append(s.arr)
+        for b in board.get(tag, []):
+            if b.dep is None:
+                continue
+            if any(b.dep < a <= b.dep + 600 for a in arrivals.get(b.train_no, [])):
+                return tag
+    return None

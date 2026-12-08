@@ -1,0 +1,198 @@
+"""SQLite 저장소. 연결 하나, 짧은 트랜잭션, await 없음(이벤트 루프 안에서 바로 호출).
+
+시각 열은 UTC ISO. 출근일 키(date)만 KST 운행일 문자열.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import asdict
+from datetime import datetime, timezone
+
+from commute_mate.domain.session import Session, State
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS routes (chat_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS onboarding (chat_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, date TEXT NOT NULL,
+  state TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT, UNIQUE(chat_id, date));
+CREATE TABLE IF NOT EXISTS outbox (
+  session_id INTEGER NOT NULL, version INTEGER NOT NULL, kind TEXT NOT NULL, seq INTEGER NOT NULL,
+  status TEXT NOT NULL, claimed_at TEXT, sent_at TEXT, message_id INTEGER, acked_at TEXT,
+  UNIQUE(session_id, version, kind, seq));
+CREATE TABLE IF NOT EXISTS timetable_cache (
+  station_cd TEXT NOT NULL, week_tag INTEGER NOT NULL, inout_tag INTEGER NOT NULL,
+  fetched_at TEXT, rows TEXT NOT NULL, PRIMARY KEY(station_cd, week_tag, inout_tag));
+CREATE TABLE IF NOT EXISTS observations (
+  date TEXT NOT NULL, train_no TEXT NOT NULL, statn_cd TEXT NOT NULL, status INTEGER NOT NULL, at INTEGER NOT NULL,
+  UNIQUE(date, train_no, statn_cd, status));
+CREATE TABLE IF NOT EXISTS events (ts TEXT, session_id INTEGER, type TEXT, payload TEXT);
+CREATE TABLE IF NOT EXISTS api_calls (ts TEXT, date TEXT, api TEXT, ok INTEGER, error TEXT);
+CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+CREATE INDEX IF NOT EXISTS api_calls_date ON api_calls(date);
+"""
+
+
+def _utc() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Store:
+    def __init__(self, path: str):
+        self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA busy_timeout=1000")
+        self.db.executescript(SCHEMA)
+
+    # ---- routes / onboarding ----
+    def save_route(self, chat_id: int, route: dict) -> None:
+        self.db.execute("INSERT OR REPLACE INTO routes VALUES (?,?,?)", (chat_id, json.dumps(route, ensure_ascii=False), _utc()))
+
+    def get_route(self, chat_id: int) -> dict | None:
+        r = self.db.execute("SELECT data FROM routes WHERE chat_id=?", (chat_id,)).fetchone()
+        return json.loads(r[0]) if r else None
+
+    def all_routes(self) -> dict[int, dict]:
+        return {cid: json.loads(d) for cid, d in self.db.execute("SELECT chat_id, data FROM routes")}
+
+    def save_onboarding(self, chat_id: int, draft: dict) -> None:
+        self.db.execute("INSERT OR REPLACE INTO onboarding VALUES (?,?,?)", (chat_id, json.dumps(draft, ensure_ascii=False), _utc()))
+
+    def get_onboarding(self, chat_id: int) -> dict | None:
+        r = self.db.execute("SELECT data, updated_at FROM onboarding WHERE chat_id=?", (chat_id,)).fetchone()
+        if not r:
+            return None
+        draft = json.loads(r[0])
+        draft["_updated_at"] = r[1]
+        return draft
+
+    def clear_onboarding(self, chat_id: int) -> None:
+        self.db.execute("DELETE FROM onboarding WHERE chat_id=?", (chat_id,))
+
+    # ---- sessions ----
+    @staticmethod
+    def _to_session(row) -> Session:
+        sid, data = row
+        d = json.loads(data)
+        d["id"] = sid
+        d["state"] = State(d["state"])
+        return Session(**d)
+
+    def get_session(self, chat_id: int, date: str) -> Session | None:
+        r = self.db.execute("SELECT id, data FROM sessions WHERE chat_id=? AND date=?", (chat_id, date)).fetchone()
+        return self._to_session(r) if r else None
+
+    def get_session_by_id(self, sid: int) -> Session | None:
+        r = self.db.execute("SELECT id, data FROM sessions WHERE id=?", (sid,)).fetchone()
+        return self._to_session(r) if r else None
+
+    def get_or_create_session(self, chat_id: int, date: str) -> Session:
+        s = self.get_session(chat_id, date)
+        if s:
+            return s
+        draft = Session(id=0, chat_id=chat_id, date=date, state=State.PINGED)
+        cur = self.db.execute(
+            "INSERT OR IGNORE INTO sessions (chat_id, date, state, data, updated_at) VALUES (?,?,?,?,?)",
+            (chat_id, date, draft.state.value, self._dump(draft), _utc()),
+        )
+        return self.get_session(chat_id, date)  # type: ignore[return-value]
+
+    @staticmethod
+    def _dump(s: Session) -> str:
+        d = asdict(s)
+        d.pop("id")
+        d["state"] = s.state.value
+        return json.dumps(d, ensure_ascii=False)
+
+    def save_session(self, s: Session) -> None:
+        self.db.execute("UPDATE sessions SET state=?, data=?, updated_at=? WHERE id=?", (s.state.value, self._dump(s), _utc(), s.id))
+
+    def sessions_on(self, date: str) -> list[Session]:
+        return [self._to_session(r) for r in self.db.execute("SELECT id, data FROM sessions WHERE date=?", (date,))]
+
+    # ---- outbox ----
+    def claim(self, sid: int, version: int, kind: str, seq: int) -> bool:
+        cur = self.db.execute(
+            "INSERT OR IGNORE INTO outbox (session_id, version, kind, seq, status, claimed_at) VALUES (?,?,?,?,'claimed',?)",
+            (sid, version, kind, seq, _utc()),
+        )
+        return cur.rowcount == 1
+
+    def mark(self, sid: int, version: int, kind: str, seq: int, status: str, message_id: int | None = None) -> None:
+        self.db.execute(
+            "UPDATE outbox SET status=?, sent_at=CASE WHEN ?='sent' THEN ? ELSE sent_at END, message_id=COALESCE(?, message_id) "
+            "WHERE session_id=? AND version=? AND kind=? AND seq=?",
+            (status, status, _utc(), message_id, sid, version, kind, seq),
+        )
+
+    def mark_sent(self, sid: int, version: int, kind: str, seq: int, message_id: int | None) -> None:
+        self.mark(sid, version, kind, seq, "sent", message_id)
+
+    def expire(self, sid: int, version: int, kind: str, seq: int) -> None:
+        self.db.execute(
+            "INSERT OR IGNORE INTO outbox (session_id, version, kind, seq, status, claimed_at) VALUES (?,?,?,?,'expired',?)",
+            (sid, version, kind, seq, _utc()),
+        )
+
+    def status(self, sid: int, version: int, kind: str, seq: int) -> str | None:
+        r = self.db.execute("SELECT status FROM outbox WHERE session_id=? AND version=? AND kind=? AND seq=?", (sid, version, kind, seq)).fetchone()
+        return r[0] if r else None
+
+    def done_set(self, sid: int, version: int) -> set[tuple[str, int]]:
+        """보냈거나 선점·만료된 슬롯. unknown은 빠진다(재전송 대상 판단은 엔진이 한다)."""
+        rows = self.db.execute("SELECT kind, seq FROM outbox WHERE session_id=? AND version=? AND status IN ('claimed','sent','expired')", (sid, version))
+        return {(k, s) for k, s in rows}
+
+    def unknown_set(self, sid: int, version: int) -> set[tuple[str, int]]:
+        rows = self.db.execute("SELECT kind, seq FROM outbox WHERE session_id=? AND version=? AND status='unknown'", (sid, version))
+        return {(k, s) for k, s in rows}
+
+    def reclaim_unknown(self, sid: int, version: int, kind: str, seq: int) -> bool:
+        cur = self.db.execute(
+            "UPDATE outbox SET status='claimed', claimed_at=? WHERE session_id=? AND version=? AND kind=? AND seq=? AND status='unknown'",
+            (_utc(), sid, version, kind, seq),
+        )
+        return cur.rowcount == 1
+
+    def recover_orphans(self) -> int:
+        return self.db.execute("UPDATE outbox SET status='unknown' WHERE status='claimed' AND sent_at IS NULL").rowcount
+
+    def message_id(self, sid: int, version: int, kind: str, seq: int) -> int | None:
+        r = self.db.execute("SELECT message_id FROM outbox WHERE session_id=? AND version=? AND kind=? AND seq=?", (sid, version, kind, seq)).fetchone()
+        return r[0] if r else None
+
+    def mark_acked(self, sid: int, version: int) -> None:
+        self.db.execute("UPDATE outbox SET acked_at=? WHERE session_id=? AND version=? AND kind='alight2' AND acked_at IS NULL", (_utc(), sid, version))
+
+    # ---- cache / observations ----
+    def put_timetable(self, cd: str, week: int, inout: int, rows: list[dict]) -> None:
+        self.db.execute("INSERT OR REPLACE INTO timetable_cache VALUES (?,?,?,?,?)", (cd, week, inout, _utc(), json.dumps(rows, ensure_ascii=False)))
+
+    def get_timetable(self, cd: str, week: int, inout: int) -> list[dict] | None:
+        r = self.db.execute("SELECT rows FROM timetable_cache WHERE station_cd=? AND week_tag=? AND inout_tag=?", (cd, week, inout)).fetchone()
+        return json.loads(r[0]) if r else None
+
+    def add_observation(self, date: str, train_no: str, statn_cd: str, status: int, at: int) -> None:
+        self.db.execute("INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?)", (date, train_no, statn_cd, status, at))
+
+    def observations(self, date: str) -> list[tuple[str, str, int, int]]:
+        return list(self.db.execute("SELECT train_no, statn_cd, status, at FROM observations WHERE date=? ORDER BY at", (date,)))
+
+    # ---- logs ----
+    def log_event(self, session_id: int | None, type_: str, payload: dict | None = None) -> None:
+        self.db.execute("INSERT INTO events VALUES (?,?,?,?)", (_utc(), session_id, type_, json.dumps(payload or {}, ensure_ascii=False)))
+
+    def record_api(self, date: str, api: str, ok: bool, error: str | None = None) -> None:
+        self.db.execute("INSERT INTO api_calls VALUES (?,?,?,?,?)", (_utc(), date, api, int(ok), error))
+
+    def api_count(self, date: str) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM api_calls WHERE date=?", (date,)).fetchone()[0]
+
+    def kv_get(self, k: str) -> str | None:
+        r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+        return r[0] if r else None
+
+    def kv_set(self, k: str, v: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO kv VALUES (?,?)", (k, v))

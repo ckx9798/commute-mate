@@ -1,0 +1,1 @@
+{"SearchInfoBySubwayNameService":{"list_total_count":2,"RESULT":{"CODE":"INFO-000","MESSAGE":"정상 처리되었습니다"},"row":[{"STATION_CD":"1007","STATION_NM":"신도림","LINE_NUM":"01호선","FR_CODE":"140"},{"STATION_CD":"0234","STATION_NM":"신도림","LINE_NUM":"02호선","FR_CODE":"234"}]}}

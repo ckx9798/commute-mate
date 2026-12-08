@@ -1,0 +1,56 @@
+import json
+from pathlib import Path
+
+from commute_mate.domain.stations import Station, find_station, neighbors, parse_line_stations, path_between
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+def line2():
+    # 2호선 본선 201(시청)~243(충정로) 순환. 이름은 테스트용으로 일부만 실제 이름
+    names = {234: "신도림", 233: "대림", 222: "강남", 235: "문래", 201: "시청", 243: "충정로", 202: "을지로입구"}
+    return [Station(f"0{fr}", names.get(fr, f"역{fr}"), str(fr), "02호선") for fr in range(201, 244)]
+
+
+def test_parse_line_stations_keeps_main_line_sorted():
+    rows = json.loads((FIX / "line.json").read_text())["SearchSTNBySubwayLineInfo"]["row"]
+    rows = rows + [{"STATION_CD": "0244", "STATION_NM": "용답", "LINE_NUM": "02호선", "FR_CODE": "211-1"}]
+    st = parse_line_stations(rows)
+    assert [s.fr for s in st] == sorted(s.fr for s in st)
+    assert all("-" not in s.fr for s in st)
+
+
+def test_neighbors_on_loop_wrap_around():
+    st = line2()
+    prev_, next_ = neighbors(st, "0201", loop=True)
+    assert {prev_.name, next_.name} == {"충정로", "을지로입구"}
+
+
+def test_path_follows_chosen_direction_on_loop():
+    st = line2()
+    p = path_between(st, board_cd="0234", next_cd="0233", alight_cd="0222", loop=True)
+    assert [s.name for s in p][:2] == ["신도림", "대림"] and p[-1].name == "강남"
+    assert len(p) == 13
+
+
+def test_path_wraps_through_line_end_on_loop():
+    st = line2()
+    p = path_between(st, board_cd="0202", next_cd="0201", alight_cd="0243", loop=True)
+    assert [s.fr for s in p] == ["202", "201", "243"]
+
+
+def test_path_wrong_direction_on_non_loop_is_none():
+    st = [Station(f"0{i}", f"s{i}", str(i), "05호선") for i in range(1, 10)]
+    assert path_between(st, board_cd="05", next_cd="06", alight_cd="03", loop=False) is None
+
+
+def test_next_must_be_adjacent():
+    st = line2()
+    assert path_between(st, board_cd="0234", next_cd="0222", alight_cd="0222", loop=True) is None
+
+
+def test_find_station_strips_suffix():
+    st = line2()
+    assert find_station(st, "신도림역").name == "신도림"
+    assert find_station(st, " 강남 ").name == "강남"
+    assert find_station(st, "없는역") is None

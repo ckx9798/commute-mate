@@ -1,0 +1,149 @@
+"""실시간 위치 관측으로 열차별 지연을 잰다.
+
+지연 = 관측 기록 시각(recptnDt) − 그 역의 시간표 시각. 데이터가 늦게 전달돼도 기록 시각 기준이라 값은 유지된다.
+- 열차 매칭은 번호가 같을 때만. 가까운 시각으로 대충 붙이지 않는다(배차 2~3분에서 늦은 열차를 다음 열차에 붙임).
+- 상태 1(도착)·2(출발)만 쓴다. 0(진입)·3(전역출발)은 기준 시각이 모호해 지연 계산에서 뺀다(출발 판정에는 쓴다).
+- 멈춘 열차: 다음 역 도착 예정이 지났는데 아직 안 보이면 지연을 늘린다(now − 90초 − 다음 역 시간표).
+- 근거: rt2(서로 다른 역 2곳 이상, ±60초 일치) > rt1(1곳) > median(최근 10분 다른 열차 중앙값) > tt(시간표 그대로).
+"""
+
+from __future__ import annotations
+
+import statistics
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Callable, Mapping
+
+from commute_mate.domain.stations import Station
+from commute_mate.domain.timetable import TrainStop, stop_for
+
+MIN_DELAY_S, MAX_DELAY_S = -120, 1200
+AGREE_S = 60
+FEED_LAG_S = 90
+MEDIAN_WINDOW_S = 600
+DWELL_FALLBACK_S = 30
+
+
+@dataclass(frozen=True)
+class Observation:
+    train_no: str
+    statn_cd: str
+    status: int
+    at: int  # 운행일 0시 기준 초
+
+
+class DelayModel:
+    def __init__(self, schedules: Mapping[str, list[TrainStop]], next_station: Callable[[str], str | None]):
+        self._sched = schedules
+        self._next = next_station
+        self._seen: dict[str, list[Observation]] = {}
+        self._delays: dict[str, dict[str, tuple[int, int]]] = {}  # train -> statn -> (delay, at)
+
+    def add(self, obs: Observation) -> None:
+        seen = self._seen.setdefault(obs.train_no, [])
+        if seen and (obs.at < seen[-1].at or any((o.statn_cd, o.status) == (obs.statn_cd, obs.status) for o in seen)):
+            return
+        seen.append(obs)
+        d = self._obs_delay(obs)
+        if d is not None:
+            self._delays.setdefault(obs.train_no, {})[obs.statn_cd] = (d, obs.at)
+
+    def _obs_delay(self, obs: Observation) -> int | None:
+        if obs.status not in (1, 2):
+            return None
+        stop = stop_for(self._sched.get(obs.statn_cd, []), obs.train_no, obs.at, window_s=3600)
+        if stop is None:
+            return None
+        if obs.status == 1:
+            sched = stop.arr if stop.arr is not None else stop.dep
+        else:
+            sched = stop.dep if stop.dep is not None else stop.arr + DWELL_FALLBACK_S  # type: ignore[operator]
+        d = obs.at - sched  # type: ignore[operator]
+        return d if MIN_DELAY_S <= d <= MAX_DELAY_S else None
+
+    def delay(self, train_no: str, near_s: int, now_s: int, feed_fresh: bool = True) -> tuple[int, str]:
+        """feed_fresh=False(위치 조회가 최근에 성공하지 않음)이면 멈춘 열차 하한을 적용하지 않는다."""
+        per = self._delays.get(train_no)
+        if per:
+            latest = sorted(per.values(), key=lambda x: x[1])
+            d = latest[-1][0]
+            basis = "rt2" if len(latest) >= 2 and abs(latest[-1][0] - latest[-2][0]) <= AGREE_S else "rt1"
+            if feed_fresh:
+                d = max(d, self._stuck_lower_bound(train_no, now_s))
+            return d, basis
+        med = self._median(now_s)
+        if med is not None:
+            return med, "median"
+        return 0, "tt"
+
+    def _stuck_lower_bound(self, train_no: str, now_s: int) -> int:
+        seen = self._seen.get(train_no)
+        if not seen:
+            return MIN_DELAY_S
+        nxt = self._next(seen[-1].statn_cd)
+        if not nxt:
+            return MIN_DELAY_S
+        stop = stop_for(self._sched.get(nxt, []), train_no, seen[-1].at, window_s=3600)
+        if stop is None or stop.arr is None:
+            return MIN_DELAY_S
+        return now_s - FEED_LAG_S - stop.arr
+
+    def _median(self, now_s: int) -> int | None:
+        recent = [max(v.values(), key=lambda x: x[1]) for v in self._delays.values()]
+        vals = [d for d, at in recent if now_s - at <= MEDIAN_WINDOW_S]
+        return int(statistics.median(vals)) if vals else None
+
+    def departed(self, train_no: str, board_cd: str, downstream: list[str]) -> bool:
+        for o in self._seen.get(train_no, []):
+            if (o.statn_cd == board_cd and o.status == 2) or o.statn_cd in downstream:
+                return True
+        return False
+
+    def arrived(self, train_no: str, alight_cd: str) -> bool:
+        beyond = self._next(alight_cd)
+        for o in self._seen.get(train_no, []):
+            if (o.statn_cd == alight_cd and o.status in (1, 2)) or (beyond and o.statn_cd == beyond):
+                return True
+        return False
+
+    def last_seen(self, train_no: str) -> Observation | None:
+        seen = self._seen.get(train_no)
+        return seen[-1] if seen else None
+
+
+def statn_cd_for(statn_id: str, statn_nm: str, stations: list[Station]) -> str | None:
+    """실시간 statnId(예: 1002000233)를 시간표 STATION_CD로. 끝 6자리를 FR_CODE로 보고, 안 되면 이름으로."""
+    tail = (statn_id or "")[-6:]
+    if tail.isdigit():
+        fr = str(int(tail))
+        for s in stations:
+            if s.fr == fr:
+                return s.cd
+    for s in stations:
+        if s.name == (statn_nm or "").strip():
+            return s.cd
+    return None
+
+
+def service_seconds(text: str, service_date: date) -> int | None:
+    try:
+        dt = datetime.strptime(text.strip(), "%Y-%m-%d %H:%M:%S")
+    except (ValueError, AttributeError):
+        return None
+    days = (dt.date() - service_date).days
+    return days * 86400 + dt.hour * 3600 + dt.minute * 60 + dt.second
+
+
+def observations_from_positions(rows: list[dict], stations: list[Station], updn_line: str, service_date: date) -> list[Observation]:
+    out = []
+    for r in rows:
+        if str(r.get("updnLine")) != updn_line:
+            continue
+        cd = statn_cd_for(str(r.get("statnId", "")), str(r.get("statnNm", "")), stations)
+        at = service_seconds(str(r.get("recptnDt", "")), service_date)
+        status = str(r.get("trainSttus", ""))
+        if cd is None or at is None or not status.isdigit():
+            continue
+        out.append(Observation(str(r.get("trainNo", "")).strip(), cd, int(status), at))
+    out.sort(key=lambda o: o.at)
+    return out

@@ -1,0 +1,47 @@
+"""테스트용 메신저. 보낸 메시지를 기록하고, 지정한 횟수만큼 실패를 흉내 낸다."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from commute_mate.messenger.base import Buttons, SendFailed, SendUnknown
+
+
+@dataclass
+class Sent:
+    chat_id: int
+    text: str
+    buttons: Buttons | None
+    message_id: int
+    edits: list[str] = field(default_factory=list)
+
+
+class FakeMessenger:
+    def __init__(self) -> None:
+        self.sent: list[Sent] = []
+        self.fail_next: list[type[Exception]] = []
+        self._id = 100
+
+    async def send(self, chat_id: int, text: str, buttons: Buttons | None = None) -> int | None:
+        if self.fail_next:
+            exc = self.fail_next.pop(0)
+            if exc is SendUnknown:
+                self._id += 1  # 실제로는 전달됐을 수도 있음
+            raise exc("fake")
+        self._id += 1
+        self.sent.append(Sent(chat_id, text, buttons, self._id))
+        return self._id
+
+    async def edit(self, chat_id: int, message_id: int, text: str, buttons: Buttons | None = None) -> None:
+        for s in self.sent:
+            if s.message_id == message_id:
+                s.edits.append(text)
+                return
+        raise SendFailed("no such message")
+
+    def texts(self, chat_id: int | None = None) -> list[str]:
+        return [s.text for s in self.sent if chat_id is None or s.chat_id == chat_id]
+
+    def button_data(self, index: int = -1) -> list[str]:
+        b = self.sent[index].buttons or []
+        return [d for row in b for _, d in row]

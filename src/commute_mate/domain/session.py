@@ -1,0 +1,95 @@
+"""하루 출근 세션의 상태 전이 (순수 함수).
+
+   IDLE ─(핑)─▶ PINGED ─GO─▶ DEPARTING ─AUTO_BOARD/BOARD─▶ RIDING ─ALIGHT_PHASE─▶ ALIGHTING ─ARRIVE─▶ DONE
+                  │            │ RETARGET(목표 변경)            │ NEXT_BOARDED(열차 변경, version+1)   ACK: 반복만 중지
+                  │            └─SKIP─▶ SKIPPED                 └ BOARD: 자동 탑승 확인(tap)
+                  ├─SKIP─▶ SKIPPED     SKIPPED/EXPIRED ─GO/BOARD─▶ 구제
+                  └─EXPIRE─▶ EXPIRED   활성 ─CANCEL─▶ CANCELLED   DONE·CANCELLED는 모든 이벤트를 흡수
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from enum import Enum
+
+
+class State(str, Enum):
+    PINGED = "pinged"
+    DEPARTING = "departing"
+    RIDING = "riding"
+    ALIGHTING = "alighting"
+    DONE = "done"
+    SKIPPED = "skipped"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+
+class Ev(str, Enum):
+    GO = "go"
+    BOARD = "board"
+    AUTO_BOARD = "auto_board"
+    RETARGET = "retarget"
+    NEXT_BOARDED = "next_boarded"
+    SKIP = "skip"
+    CANCEL = "cancel"
+    ACK = "ack"
+    ALIGHT_PHASE = "alight_phase"
+    ARRIVE = "arrive"
+    EXPIRE = "expire"
+
+
+ACTIVE = {State.PINGED, State.DEPARTING, State.RIDING, State.ALIGHTING}
+PRE_RIDE = {State.PINGED, State.DEPARTING}
+RIDE = {State.RIDING, State.ALIGHTING}
+TERMINAL = {State.DONE, State.CANCELLED}
+
+
+@dataclass(frozen=True)
+class Session:
+    id: int
+    chat_id: int
+    date: str  # KST 운행일 YYYY-MM-DD
+    state: State
+    version: int = 0
+    left_home_at: int | None = None  # 운행일 초
+    target_key: str | None = None
+    target_judgment: str | None = None
+    train_key: str | None = None
+    board_mode: str | None = None  # auto | tap
+    acked: bool = False
+    countdown_msg_id: int | None = None
+    judge_seq: int = 0
+    earlier_key: str | None = None
+
+
+def apply(s: Session, ev: Ev, now: int, train_key: str | None = None) -> tuple[Session, bool]:
+    st = s.state
+    if st in TERMINAL:
+        return s, False
+    if ev is Ev.GO and st in (State.PINGED, State.SKIPPED, State.EXPIRED):
+        return replace(s, state=State.DEPARTING, left_home_at=now, target_key=None, target_judgment=None), True
+    if ev is Ev.BOARD:
+        if st in (State.PINGED, State.DEPARTING, State.SKIPPED, State.EXPIRED):
+            return replace(s, state=State.RIDING, board_mode="tap", train_key=train_key or s.target_key), True
+        if st in RIDE:
+            return replace(s, board_mode="tap", train_key=train_key or s.train_key), True
+        return s, False
+    if ev is Ev.AUTO_BOARD and st is State.DEPARTING:
+        return replace(s, state=State.RIDING, board_mode="auto", train_key=train_key), True
+    if ev is Ev.RETARGET and st is State.DEPARTING and train_key:
+        return replace(s, target_key=train_key, target_judgment=None), True
+    if ev is Ev.NEXT_BOARDED and st in RIDE and train_key:
+        return replace(s, state=State.RIDING, train_key=train_key, version=s.version + 1, acked=False), True
+    if ev is Ev.SKIP and st in PRE_RIDE:
+        return replace(s, state=State.SKIPPED), True
+    if ev is Ev.CANCEL and st in ACTIVE:
+        return replace(s, state=State.CANCELLED), True
+    if ev is Ev.ACK and st in RIDE:
+        return replace(s, acked=True), True
+    if ev is Ev.ALIGHT_PHASE and st is State.RIDING:
+        return replace(s, state=State.ALIGHTING), True
+    if ev is Ev.ARRIVE and st in RIDE:
+        return replace(s, state=State.DONE), True
+    if ev is Ev.EXPIRE and st in PRE_RIDE:
+        return replace(s, state=State.EXPIRED), True
+    return s, False

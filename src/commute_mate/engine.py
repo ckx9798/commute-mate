@@ -1,0 +1,660 @@
+"""세션 실행기. 예약 잡 대신 틱마다 "지금 보낼 것"을 계산하고 outbox로 중복을 막는다.
+
+  minute_check (1분)  : 출근일 핑, 재질문, 만료
+  tick (15초)         : DEPARTING/RIDING/ALIGHTING 세션마다
+                          위치 조회(30~60초) → 지연 갱신 → 상태 계산 → 보낼 것 = 계산 − outbox
+  on_text/on_callback : 사용자 입력 → 상태 전이 → 즉시 한 번 tick
+
+한 chat의 처리는 asyncio.Lock으로 순서대로 한다(D0: HTTP 조회도 잠금 안에서, 타임아웃 3초).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta, timezone
+from typing import Protocol
+
+import holidays
+
+from commute_mate import messages as M
+from commute_mate.clock import Clock, service_date, service_seconds
+from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
+from commute_mate.domain.departure import SEVERITY, Judgment, TrainETA, plan_departure
+from commute_mate.domain.ride import alight_eta, alight_slots, countdown_slots, due, remaining_stations
+from commute_mate.domain.session import Ev, Session, State, apply
+from commute_mate.domain.stations import LOOP_LINES, Station
+from commute_mate.domain.timetable import Candidate, TrainStop, candidates, stop_for, week_tag
+from commute_mate.messenger.base import Messenger, SendFailed, SendUnknown
+from commute_mate.onboarding import Directory, Onboarding, Reply
+from commute_mate.seoul.errors import SeoulUnavailable
+
+log = logging.getLogger(__name__)
+
+GO_WORDS = {"나가요", "나가", "/go"}
+BOARD_WORDS = {"탔어", "탔어요", "/ride"}
+RESENDABLE_PREFIXES = ("alight", "cd:")
+UPSTREAM_N = 8
+DEPART_GIVEUP_S = 40 * 60
+STALE_GIVEUP_S = 10 * 60  # 예정 출발 뒤 이만큼 지나면 증거가 없어도 출발로 본다
+OBS_STALE_S = 300  # 이 열차의 관측이 이만큼 없으면 실시간 근거가 끊긴 것으로 본다
+ONBOARDING_IDLE_S = 30 * 60
+_KR = holidays.country_holidays("KR")
+
+
+class TimetableRepo(Protocol):
+    async def stops(self, station_cd: str, week: int, inout: int) -> list[TrainStop]: ...
+
+
+class PositionSource(Protocol):
+    async def fetch(self, line_name: str) -> list[dict]: ...
+
+
+@dataclass
+class EngineConfig:
+    allowed: set[int]
+    dev_chat_id: int | None = None
+    ping_lead_s: int = 15 * 60
+    margin_s: int = 60
+    budget: int = 900
+
+
+@dataclass
+class Ctx:
+    route: dict
+    sdate: date
+    path: list[str]
+    names: dict[str, str]
+    stations: list[Station]
+    schedules: dict[str, list[TrainStop]]
+    cands: list[Candidate]
+    by_key: dict[str, Candidate]
+    model: DelayModel
+    last_fetch: int = -(10**9)
+    last_ok: int = -(10**9)
+    pending: tuple[str, Judgment] | None = None
+    last_text: str | None = None
+    extra: dict = field(default_factory=dict)
+
+
+class Engine:
+    def __init__(
+        self,
+        store,
+        messenger: Messenger,
+        clock: Clock,
+        timetables: TimetableRepo,
+        positions: PositionSource | None,
+        directory: Directory,
+        cfg: EngineConfig,
+    ):
+        self.store = store
+        self.msgr = messenger
+        self.clock = clock
+        self.timetables = timetables
+        self.positions = positions
+        self.directory = directory
+        self.cfg = cfg
+        self.onb = Onboarding(directory)
+        self._ctxs: dict[tuple[int, str], Ctx] = {}
+        self._locks: dict[int, asyncio.Lock] = {}
+        self._resent: set[tuple] = set()
+        self._dev_last: dict[str, datetime] = {}
+
+    # ------------------------------------------------------------------ 공통
+    def _now(self) -> tuple[date, int]:
+        dt = self.clock.now()
+        sd = service_date(dt)
+        return sd, service_seconds(dt, sd)
+
+    def _lock(self, chat: int) -> asyncio.Lock:
+        return self._locks.setdefault(chat, asyncio.Lock())
+
+    @staticmethod
+    def _depart_s(route: dict) -> int:
+        h, m = route["depart_time"].split(":")
+        return int(h) * 3600 + int(m) * 60
+
+    @staticmethod
+    def _commute_day(route: dict, sd: date) -> bool:
+        return sd.weekday() in route.get("weekdays", []) and sd not in _KR
+
+    async def _dev(self, key: str, text: str, every_s: int = 600) -> None:
+        if self.cfg.dev_chat_id is None:
+            return
+        now = self.clock.now()
+        last = self._dev_last.get(key)
+        if last and (now - last).total_seconds() < every_s:
+            return
+        self._dev_last[key] = now
+        try:
+            await self.msgr.send(self.cfg.dev_chat_id, f"[개발] {text}")
+        except (SendFailed, SendUnknown):
+            log.warning("dev alert failed", extra={"key": key})
+
+    async def _send(self, s: Session, kind: str, seq: int, text: str, buttons=None, resend_unknown: bool = False) -> int | None:
+        key = (s.id, s.version, kind, seq)
+        if not self.store.claim(*key):
+            if not (resend_unknown and key not in self._resent and self.store.reclaim_unknown(*key)):
+                return None
+            self._resent.add(key)
+        try:
+            mid = await self.msgr.send(s.chat_id, text, buttons)
+        except SendUnknown:
+            self.store.mark(*key, "unknown")
+            log.warning("send unknown", extra={"key": key})
+            return None
+        except SendFailed as e:
+            self.store.db.execute("DELETE FROM outbox WHERE session_id=? AND version=? AND kind=? AND seq=?", key)
+            await self._dev(f"sendfail:{kind}", f"전송 실패({kind}): {e}")
+            return None
+        self.store.mark_sent(*key, message_id=mid)
+        return mid
+
+    async def recover(self) -> None:
+        n = self.store.recover_orphans()
+        await self._dev("start", f"봇이 시작됐어요. 처리 중이던 발송 {n}건을 미확인으로 돌렸어요.", every_s=0)
+
+    # ------------------------------------------------------------------ 컨텍스트
+    async def _ctx(self, chat: int, sd: date) -> Ctx | None:
+        key = (chat, str(sd))
+        if key in self._ctxs:
+            return self._ctxs[key]
+        route = self.store.get_route(chat)
+        if not route:
+            return None
+        try:
+            stations = await self.directory.stations(route["line"])
+        except SeoulUnavailable as e:
+            await self._dev("stations", f"역 목록 조회 실패: {e}")
+            return None
+        idx = {s.cd: i for i, s in enumerate(stations)}
+        bi, ni = idx.get(route["board_cd"]), idx.get(route["next_cd"])
+        if bi is None or ni is None:
+            await self._dev("route", f"경로 역을 역 목록에서 못 찾음: chat={chat}")
+            return None
+        n, loop = len(stations), route["line"] in LOOP_LINES
+        step = 1 if (bi + 1) % n == ni else -1
+        next_of: dict[str, str] = {}
+        for i, st in enumerate(stations):
+            j = i + step
+            j = j % n if loop else j
+            if 0 <= j < n:
+                next_of[st.cd] = stations[j].cd
+        upstream, j = [], bi
+        for _ in range(UPSTREAM_N):
+            j -= step
+            j = j % n if loop else j
+            if not 0 <= j < n:
+                break
+            upstream.append(stations[j].cd)
+        path = [x["cd"] for x in route["stations"]]
+        week, inout = week_tag(sd), route["inout_tag"]
+        schedules: dict[str, list[TrainStop]] = {}
+        for cd in path + upstream:
+            try:
+                schedules[cd] = await self.timetables.stops(cd, week, inout)
+            except SeoulUnavailable as e:
+                schedules[cd] = []
+                await self._dev("timetable", f"시간표 조회 실패({cd}): {e}")
+        cands = candidates(schedules.get(path[0], []), schedules.get(path[-1], []), len(path) - 1)
+        if not cands:
+            return None
+        model = DelayModel(schedules, next_of.get)
+        for t, cd, stt, at in self.store.observations(str(sd)):
+            model.add(Observation(t, cd, stt, at))
+        ctx = Ctx(
+            route=route,
+            sdate=sd,
+            path=path,
+            names={x["cd"]: x["name"] for x in route["stations"]},
+            stations=stations,
+            schedules=schedules,
+            cands=cands,
+            by_key={c.key: c for c in cands},
+            model=model,
+        )
+        self._ctxs[key] = ctx
+        return ctx
+
+    def _fresh(self, ctx: Ctx, now: int) -> bool:
+        return now - ctx.last_ok <= 90
+
+    def _delay(self, ctx: Ctx, c: Candidate, now: int) -> tuple[int, str]:
+        return ctx.model.delay(c.train_no, c.board_dep, now, feed_fresh=self._fresh(ctx, now))
+
+    def _board_exp(self, ctx: Ctx, c: Candidate, now: int) -> int:
+        d, _ = self._delay(ctx, c, now)
+        return (c.board_arr if c.board_arr is not None else c.board_dep) + d
+
+    def _dep_exp(self, ctx: Ctx, c: Candidate, now: int) -> int:
+        return c.board_dep + self._delay(ctx, c, now)[0]
+
+    def _departed(self, ctx: Ctx, c: Candidate, now: int) -> bool:
+        """출발 증거가 있거나, 실시간 근거가 없거나 끊겼을 때 시간표 기준으로 출발 시각이 지났거나,
+        예정 출발 뒤 10분이 지났으면(데이터가 얼어붙은 경우) 출발로 본다."""
+        if ctx.model.departed(c.train_no, ctx.path[0], ctx.path[1:]):
+            return True
+        if now > c.board_dep + STALE_GIVEUP_S:
+            return True
+        seen = ctx.model.last_seen(c.train_no)
+        no_live = seen is None or not self._fresh(ctx, now) or now - seen.at > OBS_STALE_S
+        return no_live and now > self._dep_exp(ctx, c, now) + 60
+
+    async def _maybe_poll(self, s: Session, ctx: Ctx, now: int) -> None:
+        if self.positions is None:
+            return
+        interval = 30
+        if s.state is State.RIDING and s.train_key in ctx.by_key:
+            interval = 30 if ctx.by_key[s.train_key].alight_arr - now <= 480 else 60
+        if now - ctx.last_fetch < interval:
+            return
+        ctx.last_fetch = now
+        day = str(ctx.sdate)
+        if self.store.api_count(day) >= self.cfg.budget:
+            await self._dev("budget", f"오늘 위치 조회 {self.cfg.budget}건 도달. 시간표 기준으로만 계산해요.", every_s=86400)
+            return
+        line_name = ctx.route["line"].lstrip("0")
+        try:
+            rows = await self.positions.fetch(line_name)
+        except SeoulUnavailable as e:
+            self.store.record_api(day, "position", False, str(e))
+            await self._dev("position", f"위치 조회 실패: {e}")
+            return
+        self.store.record_api(day, "position", True)
+        ctx.last_ok = now
+        for o in observations_from_positions(rows, ctx.stations, ctx.route["updn_line"], ctx.sdate):
+            ctx.model.add(o)
+            self.store.add_observation(day, o.train_no, o.statn_cd, o.status, o.at)
+
+    # ------------------------------------------------------------------ 주기 작업
+    async def minute_check(self) -> None:
+        sd, now = self._now()
+        for chat, route in self.store.all_routes().items():
+            if chat not in self.cfg.allowed or not self._commute_day(route, sd):
+                continue
+            dep = self._depart_s(route)
+            s = self.store.get_session(chat, str(sd))
+            if dep - self.cfg.ping_lead_s <= now <= dep + 1800 and (s is None or s.state is State.PINGED):
+                s = s or self.store.get_or_create_session(chat, str(sd))
+                if self.store.status(s.id, s.version, "ping", 1) in (None, "unknown"):
+                    text, buttons = M.ping(s.id, s.version, route["stations"][-1]["name"])
+                    await self._send(s, "ping", 1, text, buttons, resend_unknown=True)
+                    await self._ctx(chat, sd)  # 시간표 미리 받기
+            if s is None or s.state is not State.PINGED:
+                continue
+            if now >= dep + 300 and self.store.status(s.id, s.version, "ping", 1) in ("sent", "unknown") and self.store.status(s.id, s.version, "reping", 1) is None:
+                await self._send(s, "reping", 1, *M.reping(s.id, s.version))
+            if now >= dep + 3600:
+                s2, _ = apply(s, Ev.EXPIRE, now)
+                self.store.save_session(s2)
+                self.store.log_event(s.id, "expired")
+
+    async def tick(self) -> None:
+        sd, now = self._now()
+        for s in self.store.sessions_on(str(sd)):
+            if s.state in (State.DEPARTING, State.RIDING, State.ALIGHTING):
+                async with self._lock(s.chat_id):
+                    fresh = self.store.get_session_by_id(s.id)
+                    if fresh and fresh.state in (State.DEPARTING, State.RIDING, State.ALIGHTING):
+                        await self._tick_session(fresh, sd, now)
+
+    async def _tick_session(self, s: Session, sd: date, now: int) -> None:
+        ctx = await self._ctx(s.chat_id, sd)
+        if ctx is None:
+            if s.state is State.DEPARTING:
+                await self._send(s, "noctx", 1, "😓 열차 정보를 아직 못 받았어요. 계속 다시 시도할게요. 열차를 타면 [탔어요]를 눌러 주세요.", M.countdown_buttons(s.id, s.version))
+            return
+        await self._maybe_poll(s, ctx, now)
+        if s.state is State.DEPARTING:
+            await self._tick_departing(s, ctx, now)
+        else:
+            await self._tick_riding(s, ctx, now)
+
+    # ------------------------------------------------------------------ 출발
+    def _earlier_departed(self, ctx: Ctx, target: Candidate, floor: int, now: int) -> Candidate | None:
+        found = [
+            c for c in ctx.cands
+            if c.board_dep < target.board_dep and self._dep_exp(ctx, c, now) >= floor and self._departed(ctx, c, now)
+        ]
+        return max(found, key=lambda c: c.board_dep) if found else None
+
+    async def _tick_departing(self, s: Session, ctx: Ctx, now: int) -> None:
+        route, lh = ctx.route, s.left_home_at or now
+        walk, run = route["walk_s"], route["run_s"]
+        if now - lh > DEPART_GIVEUP_S:
+            s2, _ = apply(s, Ev.EXPIRE, now)
+            self.store.save_session(s2)
+            await self._send(s2, "giveup", 1, "출발 안내를 마칠게요. 열차를 타셨으면 [탔어요]를 눌러 주세요.", M.countdown_buttons(s2.id, s2.version))
+            return
+        held = ctx.by_key.get(s.target_key) if s.target_key else None
+        # 1) 목표 열차의 출발 증거를 먼저 본다
+        if held and self._departed(ctx, held, now):
+            earlier = self._earlier_departed(ctx, held, lh + run, now)
+            await self._board(s, ctx, held, now, "auto", earlier)
+            return
+        # 2) 목표 열차가 승강장에 들어왔으면 목표를 다시 고르지 않고 출발을 기다린다
+        if held and now >= self._board_exp(ctx, held, now):
+            text = f"🚇 {M.hhmm(self._board_exp(ctx, held, now))} 열차가 들어왔어요. 타면 [탔어요]"
+            if s.countdown_msg_id and text != ctx.last_text:
+                await self._edit(s, text, M.countdown_buttons(s.id, s.version))
+                ctx.last_text = text
+            return
+        trains = []
+        for c in ctx.cands:
+            be = self._board_exp(ctx, c, now)
+            if now - 600 <= be <= now + 2400:
+                trains.append(TrainETA(c.key, c.train_no, be, self._delay(ctx, c, now)[1]))
+        target, jd, nxt, run_opt = plan_departure(now, lh, walk, run, self.cfg.margin_s, trains, s.target_key)
+        if target is None:
+            await self._send(s, "notrain", 1, M.NO_TRAIN, M.countdown_buttons(s.id, s.version))
+            return
+        frac = min(1.0, max(0, now - lh) / max(1, walk))
+        rem_walk = int(max(60, walk * (1 - frac)))
+        delay = self._delay(ctx, ctx.by_key[target.key], now)[0]
+        text = M.countdown(
+            jd, now, target.board_expected, nxt.board_expected if nxt else None, rem_walk, target.basis, delay,
+            run_opt.board_expected if run_opt else None,
+        )
+        prev_jd = Judgment(s.target_judgment) if s.target_judgment else None
+        changed_target = target.key != s.target_key
+        worse = prev_jd is not None and not changed_target and SEVERITY[jd] > SEVERITY[prev_jd]
+        new_msg = s.countdown_msg_id is None or changed_target
+        store_jd = jd
+        if worse and (now - lh) < walk - 60:
+            if ctx.pending == (target.key, jd):
+                new_msg, ctx.pending = True, None
+            else:
+                ctx.pending, store_jd = (target.key, jd), prev_jd
+        elif not worse:
+            ctx.pending = None
+        if new_msg:
+            seq = s.judge_seq + 1
+            mid = await self._send(s, "judge", seq, text, M.countdown_buttons(s.id, s.version))
+            s = replace(s, judge_seq=seq, countdown_msg_id=mid or s.countdown_msg_id)
+            ctx.last_text = text
+        elif text != ctx.last_text and s.countdown_msg_id:
+            await self._edit(s, text, M.countdown_buttons(s.id, s.version))
+            ctx.last_text = text
+        s = replace(s, target_key=target.key, target_judgment=store_jd.value)
+        self.store.save_session(s)
+        send, expire = due(now, countdown_slots(target.key, target.board_expected), self.store.done_set(s.id, s.version))
+        for e in expire:
+            self.store.expire(s.id, s.version, e.kind, e.seq)
+        if send:
+            await self._send(s, send.kind, send.seq, M.cd_alert(send.seq, target.board_expected), None, resend_unknown=True)
+
+    async def _edit(self, s: Session, text: str, buttons) -> None:
+        try:
+            await self.msgr.edit(s.chat_id, s.countdown_msg_id, text, buttons)  # type: ignore[arg-type]
+        except (SendFailed, SendUnknown):
+            log.info("edit skipped", extra={"session": s.id})
+
+    # ------------------------------------------------------------------ 탑승·하차
+    async def _board(self, s: Session, ctx: Ctx, c: Candidate, now: int, mode: str, earlier: Candidate | None = None, ev: Ev | None = None) -> Session:
+        ev = ev or (Ev.AUTO_BOARD if mode == "auto" else Ev.BOARD)
+        s2, changed = apply(s, ev, now, train_key=c.key)
+        if not changed:
+            return s
+        s2 = replace(s2, earlier_key=earlier.key if earlier else None)
+        self.store.save_session(s2)
+        d, basis = self._delay(ctx, c, now)
+        eta = alight_eta(c.alight_arr + d)
+        text = M.boarded(
+            mode, self._board_exp(ctx, c, now), c.train_no, ctx.names[ctx.path[-1]], eta, eta - 300, basis, d,
+            earlier_arr=self._board_exp(ctx, earlier, now) if earlier else None,
+        )
+        await self._send(s2, "boarded", 1, text, M.boarded_buttons(s2.id, s2.version, earlier=bool(earlier)))
+        self.store.log_event(s2.id, "boarded", {"mode": mode, "train": c.key})
+        return s2
+
+    async def _tick_riding(self, s: Session, ctx: Ctx, now: int) -> None:
+        c = ctx.by_key.get(s.train_key or "")
+        if c is None:
+            return
+        d, basis = self._delay(ctx, c, now)
+        eta = alight_eta(c.alight_arr + d)
+        slots = alight_slots(eta)
+        if ctx.model.arrived(c.train_no, ctx.path[-1]) or now > eta + 60:
+            done = self.store.done_set(s.id, s.version)
+            for sl in slots:
+                if sl.id not in done:
+                    self.store.expire(s.id, s.version, sl.kind, sl.seq)
+            s2, _ = apply(s, Ev.ARRIVE, now)
+            self.store.save_session(s2)
+            await self._send(s2, "end", 1, M.END)
+            return
+        skip = {"alight2"} if s.acked else set()
+        send, expire = due(now, slots, self.store.done_set(s.id, s.version), skip)
+        for e in expire:
+            self.store.expire(s.id, s.version, e.kind, e.seq)
+        if not send:
+            return
+        obs = ctx.model.last_seen(c.train_no)
+        obs_cd = obs.statn_cd if obs and obs.statn_cd in ctx.path and now - obs.at <= 180 else None
+        arrs = []
+        for cd in ctx.path:
+            st = stop_for(ctx.schedules.get(cd, []), c.train_no, c.board_dep)
+            arrs.append(((st.arr if st.arr is not None else st.dep) or 0) + d if st else 0)
+        remaining = remaining_stations(ctx.path, obs_cd, arrs, now)
+        alight = ctx.names[ctx.path[-1]]
+        if send.kind == "alight1":
+            text, buttons = M.alight1(alight, remaining, eta, basis, d), None
+        else:
+            text, buttons = M.alight2(alight, remaining, eta, now), M.ack_buttons(s.id, s.version)
+        await self._send(s, send.kind, send.seq, text, buttons, resend_unknown=True)
+        if send.kind == "alight2" and s.state is State.RIDING:
+            s2, _ = apply(s, Ev.ALIGHT_PHASE, now)
+            self.store.save_session(s2)
+
+    async def _tap_board(self, s: Session, sd: date, now: int) -> str | None:
+        ctx = await self._ctx(s.chat_id, sd)
+        if ctx is None:
+            await self.msgr.send(s.chat_id, "열차 정보를 아직 못 받았어요. 잠시 뒤 다시 눌러 주세요.")
+            return None
+        if s.state in (State.RIDING, State.ALIGHTING):
+            s2, _ = apply(s, Ev.BOARD, now)
+            self.store.save_session(s2)
+            return "확인했어요"
+        floor = (s.left_home_at + ctx.route["run_s"]) if s.left_home_at else now - 600
+        board_cd = ctx.path[0]
+        reachable = [c for c in ctx.cands if self._dep_exp(ctx, c, now) >= floor]
+        pick = None
+        # 1) 승차역에 도착 상태로 관측된 열차
+        for c in reachable:
+            o = ctx.model.last_seen(c.train_no)
+            if o and o.statn_cd == board_cd and o.status == 1 and now - o.at <= 120:
+                pick = c
+                break
+        # 2) 지금 승강장에 있을 열차(도착 1분 전 ~ 출발 90초 뒤). 뛰어서 탄 이른 열차가 여기 잡힌다
+        if pick is None:
+            at_platform = [c for c in reachable if self._board_exp(ctx, c, now) - 60 <= now <= self._dep_exp(ctx, c, now) + 90]
+            pick = max(at_platform, key=lambda c: c.board_dep) if at_platform else None
+        # 3) 목표 열차(아직 안 떠났거나 떠난 지 3분 안)
+        held = ctx.by_key.get(s.target_key) if s.target_key else None
+        if pick is None and held and (not self._departed(ctx, held, now) or now - self._dep_exp(ctx, held, now) <= 180):
+            pick = held
+        # 4) 가장 최근에 떠난 열차, 5) 다음에 올 열차
+        if pick is None:
+            gone = [c for c in reachable if self._dep_exp(ctx, c, now) <= now and self._departed(ctx, c, now)]
+            pick = max(gone, key=lambda c: c.board_dep) if gone else None
+        if pick is None:
+            pick = next((c for c in reachable if self._board_exp(ctx, c, now) >= now - 120), None)
+        if pick is None:
+            return "탈 수 있는 열차를 찾지 못했어요"
+        earlier = next((c for c in reversed(reachable) if c.board_dep < pick.board_dep and self._departed(ctx, c, now)), None)
+        await self._board(s, ctx, pick, now, "tap", earlier)
+        return None
+
+    # ------------------------------------------------------------------ 사용자 입력
+    async def on_text(self, chat: int, text: str, sent_at: datetime | None = None) -> None:
+        t = (text or "").strip()
+        if chat not in self.cfg.allowed:
+            if t.startswith("/start"):
+                await self._dev(f"stranger:{chat}", f"허용 목록 밖에서 /start: chat_id={chat}", every_s=8 * 3600)
+            return
+        sd, now = self._now()
+        if t.startswith("/start"):
+            s = self.store.get_session(chat, str(sd))
+            if s and s.state in (State.RIDING, State.ALIGHTING):
+                await self.msgr.send(chat, "타고 계신 동안은 경로를 다시 등록할 수 없어요.")
+                return
+            draft = self.onb.start()
+            self.store.save_onboarding(chat, draft)
+            await self._reply(chat, self.onb.prompt(draft))
+            return
+        has_route = self.store.get_route(chat) is not None
+        draft = self.store.get_onboarding(chat)
+        if draft and self._onboarding_idle(draft):
+            self.store.clear_onboarding(chat)  # 방치된 등록은 버리고 평소처럼 처리
+            draft = None
+        in_onboarding = draft is not None and draft.get("step") not in (None, "done")
+        if in_onboarding and not (has_route and t in GO_WORDS | BOARD_WORDS):
+            await self._onboarding_input(chat, t)
+            return
+        if t in GO_WORDS:
+            await self._go(chat, sent_at)
+        elif t in BOARD_WORDS:
+            if sent_at is not None:
+                now = service_seconds(sent_at, sd)
+            async with self._lock(chat):
+                s = self.store.get_or_create_session(chat, str(sd)) if self.store.get_route(chat) else None
+                if s is None:
+                    await self.msgr.send(chat, M.NO_ROUTE)
+                    return
+                toast = await self._tap_board(s, sd, now)
+            if toast:
+                await self.msgr.send(chat, toast)
+        elif t == "/status" and chat == self.cfg.dev_chat_id:
+            await self.msgr.send(chat, self._status(sd))
+        else:
+            await self.msgr.send(chat, M.HELP if self.store.get_route(chat) else M.NO_ROUTE)
+
+    @staticmethod
+    def _onboarding_idle(draft: dict) -> bool:
+        updated = draft.get("_updated_at")
+        if not updated:
+            return False
+        return datetime.now(timezone.utc) - datetime.fromisoformat(updated) > timedelta(seconds=ONBOARDING_IDLE_S)
+
+    async def _go(self, chat: int, sent_at: datetime | None = None) -> None:
+        if not self.store.get_route(chat):
+            await self.msgr.send(chat, M.NO_ROUTE)
+            return
+        sd, now = self._now()
+        if sent_at is not None and service_date(sent_at) == sd:
+            now = min(now, service_seconds(sent_at, sd))  # 봇이 꺼져 있던 동안 보낸 "나가요"는 보낸 시각 기준
+        async with self._lock(chat):
+            s = self.store.get_or_create_session(chat, str(sd))
+            s2, changed = apply(s, Ev.GO, now)
+            if changed:
+                self.store.save_session(s2)
+                await self._tick_session(s2, sd, now)
+
+    async def on_callback(self, chat: int, data: str) -> str | None:
+        if chat not in self.cfg.allowed:
+            return None
+        if data.startswith("ob|"):
+            draft = self.store.get_onboarding(chat)
+            if draft is None or self._onboarding_idle(draft):
+                return "등록은 이미 끝났거나 시간이 지났어요. 다시 하려면 /start"
+            await self._onboarding_input(chat, data[3:])
+            return None
+        if data in ("t:yes", "t:no"):
+            await self.msgr.send(chat, M.TEST_YES if data == "t:yes" else M.TEST_NO)
+            return None
+        parsed = M.parse_cb(data)
+        if parsed is None:
+            return "다시 눌러 주세요"
+        sid, ver, action = parsed
+        sd, now = self._now()
+        async with self._lock(chat):
+            s = self.store.get_session_by_id(sid)
+            if s is None or s.chat_id != chat or s.date != str(sd):
+                return M.STALE
+            if action in ("nextb", "prevb", "next") and ver != s.version:
+                return M.STALE
+            return await self._action(s, action, sd, now)
+
+    async def _action(self, s: Session, action: str, sd: date, now: int) -> str | None:
+        if action == "go":
+            s2, changed = apply(s, Ev.GO, now)
+            if changed:
+                self.store.save_session(s2)
+                await self._tick_session(s2, sd, now)
+            return None
+        if action == "skip":
+            s2, changed = apply(s, Ev.SKIP, now)
+            if changed:
+                self.store.save_session(s2)
+                await self.msgr.send(s.chat_id, M.SKIPPED)
+            return None
+        if action == "board":
+            return await self._tap_board(s, sd, now)
+        if action == "ack":
+            s2, changed = apply(s, Ev.ACK, now)
+            if changed:
+                self.store.save_session(s2)
+                self.store.mark_acked(s.id, s.version)
+            return "확인했어요"
+        if action == "cancel":
+            s2, changed = apply(s, Ev.CANCEL, now)
+            if changed:
+                self.store.save_session(s2)
+                await self.msgr.send(s.chat_id, M.CANCELLED)
+            return None
+        ctx = await self._ctx(s.chat_id, sd)
+        if ctx is None:
+            return "열차 정보를 아직 못 받았어요"
+        if action == "next" and s.state is State.DEPARTING:
+            cur = ctx.by_key.get(s.target_key or "")
+            later = [c for c in ctx.cands if cur is None or c.board_dep > cur.board_dep]
+            if not later:
+                return "다음 열차가 없어요"
+            s2, _ = apply(s, Ev.RETARGET, now, train_key=later[0].key)
+            self.store.save_session(s2)
+            await self._tick_session(s2, sd, now)
+            return None
+        if action in ("nextb", "prevb") and s.state in (State.RIDING, State.ALIGHTING):
+            cur = ctx.by_key.get(s.train_key or "")
+            if action == "nextb":
+                later = [c for c in ctx.cands if cur is None or c.board_dep > cur.board_dep]
+                new = later[0] if later else None
+            else:
+                new = ctx.by_key.get(s.earlier_key or "")
+            if new is None:
+                return "바꿀 열차가 없어요"
+            await self._board(s, ctx, new, now, "tap", ev=Ev.NEXT_BOARDED)
+            return None
+        return M.STALE
+
+    async def _onboarding_input(self, chat: int, inp: str) -> None:
+        draft = self.store.get_onboarding(chat) or self.onb.start()
+        draft.pop("_updated_at", None)
+        try:
+            draft, reply, route = await self.onb.handle(draft, inp)
+        except SeoulUnavailable:
+            await self.msgr.send(chat, "역 정보를 불러오지 못했어요. 잠시 뒤 다시 보내 주세요.")
+            return
+        if route is None:
+            self.store.save_onboarding(chat, draft)
+            await self._reply(chat, reply)
+            return
+        self.store.save_route(chat, route)
+        self.store.clear_onboarding(chat)
+        self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}
+        await self._reply(chat, reply)
+        await self.msgr.send(chat, *M.TEST_ALERT)
+
+    async def _reply(self, chat: int, reply: Reply) -> None:
+        buttons = [[(label, f"ob|{data}") for label, data in row] for row in reply.buttons] or None
+        await self.msgr.send(chat, reply.text, buttons)
+
+    def _status(self, sd: date) -> str:
+        lines = [f"운행일 {sd} · 위치 조회 {self.store.api_count(str(sd))}건"]
+        for s in self.store.sessions_on(str(sd)):
+            lines.append(f"chat {s.chat_id}: {s.state.value} v{s.version} 목표 {s.target_key} 열차 {s.train_key}")
+        for chat, route in self.store.all_routes().items():
+            lines.append(f"chat {chat}: 출근 {route['depart_time']} (핑 {route['depart_time']} - 15분), 요일 {route['weekdays']}")
+        return "\n".join(lines)
