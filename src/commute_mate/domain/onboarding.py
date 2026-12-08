@@ -12,7 +12,7 @@ PLATFORM_WALK_S = 120
 PLATFORM_RUN_S = 90
 DAYS = "월화수목금토일"
 
-# 시간표 INOUT_TAG ↔ 실시간 updnLine (D0-1에서 실제 열차로 확인할 가정)
+# 시간표 INOUT_TAG ↔ 실시간 updnLine. 2026-12-08 실제 키로 6·5호선 열차 번호 대조해 확인(PLAN.md §6)
 UPDN_FOR_INOUT = {1: "0", 2: "1"}
 
 
