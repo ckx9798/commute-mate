@@ -521,3 +521,30 @@ async def test_short_second_leg_skips_first_alight_alert_already_due_at_boarding
     assert "첫 알림 08:33" in boarded2
     assert not any(t.startswith("🔔 곧 관악산") for t in texts)
     assert any("관악산이에요. 내릴 준비" in t for t in texts) and texts[-1] == M.END
+
+
+async def test_stale_ack_from_first_leg_does_not_mute_second_leg(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 22))
+    old_ack = cb_for(msgr, "ack")  # 1구간 "갈아탈 준비" 알림의 [확인]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 31, 45))
+    assert session(store).leg == 1 and session(store).state is State.RIDING
+    assert await eng.on_callback(USER, old_ack) == M.STALE
+    assert not session(store).acked
+
+
+async def test_next_without_target_picks_upcoming_train_not_first_of_day(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 29))
+    await eng.on_text(USER, "나가요")
+    from dataclasses import replace as _r
+    store.save_session(_r(session(store), target_key=None))  # 목표를 못 고른 상태(열차 정보 없음 안내 뒤)
+    clock.set(kst(2026, 12, 9, 8, 30))
+    await eng.on_callback(USER, cb_for(msgr, "next"))
+    s = session(store)
+    assert s.state is State.DEPARTING
+    assert int(s.target_key.split("@")[1]) >= H(8, 30)

@@ -668,7 +668,7 @@ class Engine:
             s = self.store.get_session_by_id(sid)
             if s is None or s.chat_id != chat or s.date != str(sd):
                 return M.STALE
-            if action in ("nextb", "prevb", "next") and ver != s.version:
+            if action in ("nextb", "prevb", "next", "ack") and ver != s.version:  # 환승·열차 변경 전 버튼은 지난 버튼
                 return M.STALE
             return await self._action(s, action, sd, now)
 
@@ -704,7 +704,10 @@ class Engine:
             return "열차 정보를 아직 못 받았어요"
         if action == "next" and s.state in (State.DEPARTING, State.TRANSFERRING):
             cur = ctx.by_key.get(s.target_key or "")
-            later = [c for c in ctx.cands if cur is None or c.board_dep > cur.board_dep]
+            if cur is not None:
+                later = [c for c in ctx.cands if c.board_dep > cur.board_dep]
+            else:  # 목표가 없으면 지금 이후에 떠나는 열차부터(그날 첫 열차로 가지 않게)
+                later = [c for c in ctx.cands if self._dep_exp(ctx, c, now) >= now]
             if not later:
                 return "다음 열차가 없어요"
             s2, _ = apply(s, Ev.RETARGET, now, train_key=later[0].key)
