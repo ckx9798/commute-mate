@@ -109,6 +109,20 @@ class Store:
     def save_session(self, s: Session) -> None:
         self.db.execute("UPDATE sessions SET state=?, data=?, updated_at=? WHERE id=?", (s.state.value, self._dump(s), _utc(), s.id))
 
+    def recent_sessions(self, chat_id: int, since: str) -> list[Session]:
+        """since(운행일 YYYY-MM-DD) 이후 세션, 최근 날짜부터."""
+        rows = self.db.execute("SELECT id, data FROM sessions WHERE chat_id=? AND date>=? ORDER BY date DESC", (chat_id, since))
+        return [self._to_session(r) for r in rows]
+
+    def outbox_for(self, sid: int) -> list[dict]:
+        cols = ("version", "kind", "seq", "status", "sent_at", "acked_at")
+        rows = self.db.execute(f"SELECT {','.join(cols)} FROM outbox WHERE session_id=? ORDER BY rowid", (sid,))
+        return [dict(zip(cols, r)) for r in rows]
+
+    def events_for(self, sid: int) -> list[dict]:
+        rows = self.db.execute("SELECT ts, type, payload FROM events WHERE session_id=? ORDER BY rowid", (sid,))
+        return [{"ts": ts, "type": t, "payload": json.loads(p or "{}")} for ts, t, p in rows]
+
     def sessions_on(self, date: str) -> list[Session]:
         return [self._to_session(r) for r in self.db.execute("SELECT id, data FROM sessions WHERE date=?", (date,))]
 

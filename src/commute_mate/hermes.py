@@ -5,6 +5,7 @@
 - 그 밖의 문장은 Hermes(LLM)로 간다. 허용 목록 밖 사람의 문장은 엔진이 잡지 않으므로 Hermes 사용자 확인이 막는다.
 - Hermes의 /status와 겹치지 않게 엔진의 개발자 상태 명령은 /cmstatus로 받는다.
 - 15초 tick, 60초 minute_check, 시작 시 recover를 게이트웨이 이벤트 루프 위의 태스크로 돌린다.
+- LLM 조회 도구 3개(commute_route, commute_today, commute_history)를 "commute" 도구 묶음으로 등록한다(읽기 전용).
 - 단독 봇과 같은 잠금 파일을 잡아, 같은 DB로 엔진 두 개가 동시에 돌지 않게 한다.
 
 설정은 이 레포의 .env(단독 봇과 같은 파일)에서 읽는다. 프로세스 환경변수가 있으면 그것이 이기고,
@@ -89,6 +90,13 @@ class PluginConfig:
             db_path=env.get("COMMUTE_DB_PATH") or str(data / "commute.db"),
             lock_path=env.get("COMMUTE_LOCK_PATH") or str(data / "bot.lock"),
         )
+
+    @property
+    def owner(self) -> int | None:
+        """출근 기록의 주인. 개발자 chat이 허용 목록에 있으면 그것, 아니면 허용 목록의 가장 작은 값."""
+        if self.dev_chat_id in self.allowed:
+            return self.dev_chat_id
+        return min(self.allowed) if self.allowed else None
 
     def problems(self) -> list[str]:
         out = []
@@ -265,3 +273,27 @@ def register(ctx) -> None:
         return
     _PLUGIN = CommutePlugin(cfg)
     ctx.register_platform_handler("telegram", _PLUGIN.factory)
+    register_tools(ctx, cfg)
+
+
+TOOLSET = "commute"
+
+
+def register_tools(ctx, cfg: PluginConfig) -> list[str]:
+    """LLM 조회 도구 3개(읽기 전용). LLM에는 Hermes 허용 사용자(소유자)만 닿으므로 소유자의 기록만 조회한다."""
+    from commute_mate.tools import SCHEMAS, CommuteTools
+
+    owner = cfg.owner
+    if owner is None:
+        return []
+    tools = CommuteTools(cfg.db_path, owner)
+    names = []
+    for name, handler in tools.handlers().items():
+        spec = SCHEMAS[name]
+        ctx.register_tool(
+            name=name, toolset=TOOLSET, handler=handler, description=spec["description"],
+            schema={"name": name, "description": spec["description"], "parameters": spec["parameters"]},
+            emoji="\U0001f687",  # 🚇
+        )
+        names.append(name)
+    return names
