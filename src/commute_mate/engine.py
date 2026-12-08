@@ -626,6 +626,27 @@ class Engine:
         else:
             await self.msgr.send(chat, M.HELP if self.store.get_route(chat) else M.NO_ROUTE)
 
+    def claims_text(self, chat: int, text: str) -> bool:
+        """이 문장을 엔진이 처리하는지 store만 읽고 판단한다(동기). Hermes 플러그인이 LLM으로 넘길지 정할 때 쓴다.
+
+        on_text가 실제로 무언가를 하는 분기와 같은 결과를 낸다. 도움말로 답하는 마지막 분기는 처리하지 않는 것으로 본다.
+        """
+        if chat not in self.cfg.allowed:
+            return False
+        t = (text or "").strip()
+        if t.startswith("/start") or t in GO_WORDS or t in BOARD_WORDS:
+            return True
+        if t == "/status" and chat == self.cfg.dev_chat_id:
+            return True
+        draft = self.store.get_onboarding(chat)
+        return draft is not None and not self._onboarding_idle(draft) and draft.get("step") not in (None, "done")
+
+    @staticmethod
+    def claims_callback(data: str) -> bool:
+        """엔진이 만든 버튼 값인지. Hermes 기본 버튼과 섞이지 않게 플러그인이 이 형식만 받는다."""
+        d = data or ""
+        return d.startswith("ob|") or d in ("t:yes", "t:no") or M.parse_cb(d) is not None
+
     @staticmethod
     def _onboarding_idle(draft: dict) -> bool:
         updated = draft.get("_updated_at")

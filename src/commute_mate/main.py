@@ -10,13 +10,11 @@ from telegram import Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, Defaults, MessageHandler, filters
 from telegram.error import Conflict
 
-from commute_mate.clock import KST, SystemClock
-from commute_mate.engine import Engine, EngineConfig
+from commute_mate.assemble import build_engine
+from commute_mate.clock import KST
+from commute_mate.engine import Engine
 from commute_mate.messenger.telegram import TelegramMessenger
-from commute_mate.seoul.client import SeoulClient
-from commute_mate.seoul.repos import CachedTimetables, StationDirectory
 from commute_mate.settings import Settings
-from commute_mate.store import Store
 
 log = logging.getLogger("commute_mate")
 
@@ -48,19 +46,14 @@ def setup_logging(level: str) -> None:
 
 
 def build(settings: Settings) -> tuple[Application, Engine]:
-    store = Store(settings.db_path)
-    client = SeoulClient(settings.seoul_general_key, settings.seoul_realtime_key)
-    timetables = CachedTimetables(store, client)
-    directory = StationDirectory(client, timetables, store)
     app = Application.builder().token(settings.telegram_bot_token).defaults(Defaults(tzinfo=KST)).build()
-    engine = Engine(
-        store,
-        TelegramMessenger(app.bot),
-        SystemClock(),
-        timetables,
-        client if settings.seoul_realtime_key else None,
-        directory,
-        EngineConfig(allowed=settings.allowed, dev_chat_id=settings.dev_chat_id),
+    engine = build_engine(
+        db_path=settings.db_path,
+        general_key=settings.seoul_general_key,
+        realtime_key=settings.seoul_realtime_key,
+        messenger=TelegramMessenger(app.bot),
+        allowed=settings.allowed,
+        dev_chat_id=settings.dev_chat_id,
     )
     setup_mode = not settings.allowed
 

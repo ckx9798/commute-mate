@@ -1,0 +1,5 @@
+name: commute-mate
+version: 0.1.0
+description: "출근 메이트: [나가요]부터 하차역까지 챙기는 지하철 출근 알림 (텔레그램)"
+author: "ckx9798"
+kind: standalone

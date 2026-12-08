@@ -1,0 +1,200 @@
+"""Hermes 플러그인: 문장·버튼을 엔진이 잡는지, 설정 읽기, PTB Application에 붙인 핸들러 라우팅."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from telegram import CallbackQuery, Chat, Message, Update, User
+from telegram.ext import Application, CallbackQueryHandler, MessageHandler, filters
+
+from commute_mate import messages as M
+from commute_mate.engine import Engine
+from commute_mate.hermes import CommutePlugin, PluginConfig, engine_text, read_env_file
+from tests.test_engine import DEV, STRANGER, USER, env  # noqa: F401  (fixture)
+
+
+# ---------------------------------------------------------------- claims_text
+@pytest.mark.parametrize(
+    "chat,text,want",
+    [
+        (USER, "나가요", True),
+        (USER, " 탔어요 ", True),
+        (USER, "/go", True),
+        (USER, "/ride", True),
+        (USER, "/start", True),
+        (USER, "오늘 날씨 어때?", False),
+        (USER, "/status", False),  # 개발자만
+        (DEV, "/status", True),
+        (STRANGER, "나가요", False),
+        (STRANGER, "/start", False),
+    ],
+)
+def test_claims_text(env, chat, text, want):  # noqa: F811
+    eng, *_ = env
+    assert eng.claims_text(chat, text) is want
+
+
+def test_claims_text_onboarding(env):  # noqa: F811
+    eng, store, *_ = env
+    assert not eng.claims_text(USER, "월곡")
+    store.save_onboarding(USER, {"step": "board"})
+    assert eng.claims_text(USER, "월곡")  # 등록 중 입력은 엔진으로
+    store.save_onboarding(USER, {"step": "done"})
+    assert not eng.claims_text(USER, "월곡")
+
+
+def test_claims_text_idle_onboarding_released(env):  # noqa: F811
+    eng, store, *_ = env
+    store.save_onboarding(USER, {"step": "board"})
+    old = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    store.db.execute("UPDATE onboarding SET updated_at=?", (old,))
+    assert not eng.claims_text(USER, "월곡")  # 방치된 등록은 on_text도 버린다
+
+
+async def test_claimed_text_matches_on_text(env):  # noqa: F811
+    """잡지 않는 문장은 on_text에서 도움말만 나간다 = LLM으로 보내도 잃는 동작이 없다."""
+    eng, store, msgr, *_ = env
+    await eng.on_text(USER, "오늘 날씨 어때?")
+    assert [s.text for s in msgr.sent] == [M.HELP]
+
+
+def test_claims_callback():
+    assert Engine.claims_callback(M.cb(3, 1, "go"))
+    assert Engine.claims_callback("ob|board|0234")
+    assert Engine.claims_callback("t:yes")
+    assert not Engine.claims_callback("approve:abc")
+    assert not Engine.claims_callback("")
+
+
+def test_engine_text_alias():
+    assert engine_text("/cmstatus") == "/status"
+    assert engine_text("나가요") == "나가요"
+
+
+# ---------------------------------------------------------------- 설정
+def test_config_reads_repo_env_then_hermes_env(tmp_path):
+    home, repo = tmp_path / "hermes", tmp_path / "repo"
+    home.mkdir(), repo.mkdir()
+    (home / ".env").write_text("TELEGRAM_ALLOWED_USERS=111, 222\nSEOUL_GENERAL_KEY=hermes-gk\n", encoding="utf-8")
+    (repo / ".env").write_text('SEOUL_GENERAL_KEY="gk"\nSEOUL_REALTIME_KEY=\n# x=1\nTELEGRAM_BOT_TOKEN=ignored\n', encoding="utf-8")
+    cfg = PluginConfig.load({}, home, repo)
+    assert cfg.general_key == "gk" and cfg.realtime_key is None  # 레포 .env가 이긴다, 빈 값은 없음
+    assert cfg.allowed == {111, 222} and cfg.dev_chat_id == 111  # 레포에 없으면 Hermes 허용 사용자
+    assert cfg.db_path == str(repo / "data" / "commute.db") and cfg.lock_path == str(repo / "data" / "bot.lock")
+    assert cfg.problems() == []
+
+
+def test_config_repo_allowed_and_env_overrides(tmp_path):
+    (tmp_path / ".env").write_text("ALLOWED_CHAT_IDS=7\nDEV_CHAT_ID=8\nTELEGRAM_ALLOWED_USERS=111\n", encoding="utf-8")
+    cfg = PluginConfig.load({}, tmp_path / "nohome", tmp_path)
+    assert cfg.allowed == {7} and cfg.dev_chat_id == 8
+    cfg = PluginConfig.load({"COMMUTE_ALLOWED_CHAT_IDS": "5", "COMMUTE_DEV_CHAT_ID": "9", "COMMUTE_DB_PATH": "/x.db"}, tmp_path / "nohome", tmp_path)
+    assert cfg.allowed == {5} and cfg.dev_chat_id == 9 and cfg.db_path == "/x.db"
+    assert cfg.problems() == ["SEOUL_GENERAL_KEY가 없어요(레포 .env에 넣어 주세요)"]
+    assert read_env_file(tmp_path / "none") == {}
+
+
+# ---------------------------------------------------------------- PTB 라우팅
+class SpyEngine:
+    def __init__(self):
+        self.texts, self.cbs = [], []
+        self.ticks = 0
+
+    def claims_text(self, chat, text):
+        return chat == USER and text in ("나가요", "/status")
+
+    claims_callback = staticmethod(Engine.claims_callback)
+
+    async def on_text(self, chat, text, sent_at=None):
+        self.texts.append((chat, text))
+
+    async def on_callback(self, chat, data):
+        self.cbs.append((chat, data))
+        return None
+
+    async def recover(self):
+        pass
+
+    async def tick(self):
+        self.ticks += 1
+
+    async def minute_check(self):
+        pass
+
+    async def _dev(self, key, text, every_s=600):
+        pass
+
+
+def _cfg():
+    return PluginConfig(general_key="k", realtime_key=None, allowed={USER}, dev_chat_id=USER, db_path=":memory:", lock_path="/unused")
+
+
+def _msg(app, chat, text, mid=1):
+    m = Message(mid, datetime.now(timezone.utc), Chat(chat, "private"), from_user=User(chat, "u", False), text=text)
+    m.set_bot(app.bot)
+    return Update(mid, message=m)
+
+
+def _cb(app, chat, data):
+    m = Message(1, datetime.now(timezone.utc), Chat(chat, "private"))
+    q = CallbackQuery("q1", User(chat, "u", False), "ci", message=m, data=data)
+    q.set_bot(app.bot)
+    return Update(2, callback_query=q)
+
+
+@pytest.fixture
+async def wired():
+    app = Application.builder().token("123:abc").build()
+    spy = SpyEngine()
+    plugin = CommutePlugin(_cfg(), engine_factory=lambda _m: spy, lock=lambda _p: object())
+    core = {"text": [], "cb": []}
+
+    async def core_text(u, c):
+        core["text"].append(u.effective_message.text)
+
+    async def core_cb(u, c):
+        core["cb"].append(u.callback_query.data)
+
+    plugin.factory(app, None)  # Hermes는 기본 핸들러보다 먼저 factory를 부른다
+    app.add_handler(MessageHandler(filters.TEXT, core_text))
+    app.add_handler(CallbackQueryHandler(core_cb))
+    app._initialized = True  # initialize()는 getMe 네트워크 호출이라 건너뛴다
+    yield app, spy, core, plugin
+    for t in plugin._tasks:
+        t.cancel()
+
+
+async def test_routes_claimed_text_to_engine(wired):
+    app, spy, core, _ = wired
+    await app.process_update(_msg(app, USER, "나가요"))
+    await app.process_update(_msg(app, USER, "안녕", 2))
+    assert spy.texts == [(USER, "나가요")]
+    assert core["text"] == ["안녕"]
+
+
+async def test_status_goes_to_hermes_and_alias_to_engine(wired):
+    app, spy, core, _ = wired
+    await app.process_update(_msg(app, USER, "/status"))
+    await app.process_update(_msg(app, USER, "/cmstatus", 2))
+    assert core["text"] == ["/status"]
+    assert spy.texts == [(USER, "/status")]
+
+
+async def test_routes_engine_buttons_only(wired):
+    app, spy, core, _ = wired
+    await app.process_update(_cb(app, USER, M.cb(1, 1, "go")))
+    await app.process_update(_cb(app, USER, "hermes:approve"))
+    assert spy.cbs == [(USER, M.cb(1, 1, "go"))]
+    assert core["cb"] == ["hermes:approve"]
+
+
+async def test_loops_start_once(wired):
+    app, spy, core, plugin = wired
+    plugin.factory(app, None)  # 재연결로 다시 불려도 루프는 하나
+    assert len(plugin._tasks) == 1
+
+
+def test_locked_out_engine_not_wired():
+    app = Application.builder().token("123:abc").build()
+    plugin = CommutePlugin(_cfg(), engine_factory=lambda _m: SpyEngine(), lock=lambda _p: None)
+    plugin.factory(app, None)
+    assert plugin.disabled and not any(app.handlers.values())

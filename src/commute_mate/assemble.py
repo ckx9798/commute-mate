@@ -1,0 +1,35 @@
+"""엔진 조립. 텔레그램과 설정 파일에 묶이지 않아 단독 실행(main.py)과 Hermes 플러그인이 같이 쓴다."""
+
+from __future__ import annotations
+
+from commute_mate.clock import Clock, SystemClock
+from commute_mate.engine import Engine, EngineConfig
+from commute_mate.messenger.base import Messenger
+from commute_mate.seoul.client import SeoulClient
+from commute_mate.seoul.repos import CachedTimetables, StationDirectory
+from commute_mate.store import Store
+
+
+def build_engine(
+    *,
+    db_path: str,
+    general_key: str,
+    realtime_key: str | None,
+    messenger: Messenger,
+    allowed: set[int],
+    dev_chat_id: int | None,
+    clock: Clock | None = None,
+) -> Engine:
+    store = Store(db_path)
+    client = SeoulClient(general_key, realtime_key)
+    timetables = CachedTimetables(store, client)
+    directory = StationDirectory(client, timetables, store)
+    return Engine(
+        store,
+        messenger,
+        clock or SystemClock(),
+        timetables,
+        client if realtime_key else None,
+        directory,
+        EngineConfig(allowed=allowed, dev_chat_id=dev_chat_id),
+    )
