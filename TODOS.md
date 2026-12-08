@@ -2,6 +2,75 @@
 
 출근 메이트. 출처: PLAN.md /autoplan 리뷰 (2026-12-08). D0(오늘 배포) 범위 밖으로 미룬 일.
 
+## 지금 할 일 (Hermes 전환, 2026-12-08 17:30 기준)
+
+설계: [docs/superpowers/specs/2026-12-08-hermes-plugin-design.md](docs/superpowers/specs/2026-12-08-hermes-plugin-design.md). 호스트는 사용자의 다른 맥(이하 "그 맥")이다. 그 맥의 Hermes는 출근 메이트와 같은 봇(t.me/commute_kim_bot)을 쓴다. **같은 봇은 한 곳에서만 켠다.**
+
+### 1. 오늘 밤 (12/8, 사용자) — 12/9 출근용
+
+- [ ] **12/9 아침 단독 봇을 어디서 돌릴지 정하기.** 지금 봇은 이 맥(작업 맥)에서 돈다. 이 맥을 출근길에 들고 나가거나 잠들면 알림이 멈춘다. **권장: 오늘 밤 단독 봇을 그 맥으로 옮긴다.** 되돌리기용으로 어차피 그 맥에 깔아야 한다(아래 2번). 옮기면 이 맥 봇은 끈다(Claude에게 말하면 끈다)
+- [ ] **경로 등록.** 봇에 `/start` → 월곡 → 고려대 방면 → 여의도 → 공덕 환승 → 환승 시간 → 거리 → 08:00 → 평일 → [저장] → 테스트 알림에 [네]. 지금 DB에는 경로가 0건이라 이대로면 12/9 핑이 없다. **봇을 옮길 거면 옮긴 뒤에 등록한다.** DB는 봇이 도는 맥에 생긴다
+- [ ] 12/9 08:00 전에 봇이 켜져 있는지 확인. 개발자 chat에 "봇이 시작됐어요"가 와 있어야 한다
+
+### 2. 그 맥 설정 (사용자, 한 번만)
+
+- [ ] 잠자기 끄기
+  ```bash
+  sudo pmset -c sleep 0 disksleep 0   # 충전 중 잠들지 않음
+  sudo pmset -a disablesleep 1        # 노트북이면: 뚜껑 닫아도 깨어 있음
+  sudo pmset -a autorestart 1         # 데스크탑 맥이면: 정전 뒤 자동 켜짐
+  pmset -g | grep -E "SleepDisabled|^ sleep"
+  ```
+- [ ] 시스템 설정 → 일반 → 소프트웨어 업데이트 → 자동 업데이트(ⓘ) → "macOS 업데이트 설치" 끄기
+- [ ] 전환 전까지 Hermes 게이트웨이 꺼 두기 (같은 봇. 켜면 단독 봇이 충돌로 스스로 꺼진다)
+- [ ] 확인 명령 결과를 Claude에게 붙여 넣기 (값은 안 나오고 이름만 나온다)
+  ```bash
+  hermes --version
+  hermes plugins list
+  grep -oE '^[A-Z]+_[A-Z_]+' ~/.hermes/.env | grep -E 'TELEGRAM|DISCORD|SLACK|WHATSAPP|SIGNAL|MATRIX|EMAIL'
+  ```
+- [ ] GitHub 받기: `gh auth login`(ckx9798) → `git clone https://github.com/ckx9798/commute-mate` → 레포 안에서 `git config user.name ckx9798`, `git config user.email 173768093+ckx9798@users.noreply.github.com`
+- [ ] uv 설치(https://docs.astral.sh/uv/) → 레포에서 `uv sync --no-dev`
+- [ ] 단독 봇 `.env` 만들기: 이 맥 `.env`를 직접 옮긴다(git·채팅 말고 AirDrop 등). `DB_PATH`·`LOCK_PATH`는 그 맥 경로로 바꾼다
+- [ ] 단독 봇 실행: `caffeinate -is uv run python -m commute_mate.main`
+
+### 3. 사용자 답이 필요한 것
+
+- [ ] 그 맥에서 30분 시험(설계 §8)을 언제 할 수 있는지. 오늘 밤 또는 12/9 09:30 직후. 시험하는 동안 단독 봇을 잠깐 끈다
+- [ ] Hermes 버전이 낮으면 `hermes update` 해도 되는지
+- [ ] Hermes가 텔레그램 말고 다른 곳(디스코드 등)에도 열려 있는지. 열려 있으면 경로·기록 조회 LLM 도구는 뺀다
+- [ ] Hermes 조건의 마감과 이유. 12/10 Hermes 첫 출근이 필수인지, 시험이 통과할 때까지 단독 봇으로 가도 되는지
+- [ ] 친구 chat_id. 친구가 봇에 `/start`를 보내면 개발자 chat에 chat_id가 온다 → `ALLOWED_CHAT_IDS`에 추가
+
+### 4. Claude 작업 (설계 승인 뒤)
+
+- [ ] 설계 확정·승인 → 구현 계획
+- [ ] 시험용 탐색 플러그인(설계 §8의 9개 항목). 구현보다 먼저 한다. 결과에 따라 접근 A 또는 D
+- [ ] 이 레포 변경: `python-telegram-bot` 범위를 `<23`, Python을 `>=3.11`로. `Engine.claims_text`, `Store.recent_sessions`, 단독 실행의 `cm:` 떼기, `build_engine` 분리
+- [ ] 새 레포 `commute-mate-hermes`:
+  - 플러그인(`plugin.yaml`, `register(ctx)`)
+  - 문장 처리 훅, `cm:` 버튼, 엔진 루프(15초·60초·recover), 잠금
+  - LLM 도구 3개(경로·오늘·최근 기록)
+  - 테스트
+- [ ] 푸시. 매번 승인을 받는다. 아직 안 올라간 커밋: 9c457a4 외
+
+### 5. 전환 (12/9 저녁, 07:30~09:30 밖)
+
+- [ ] 그 맥 `~/.hermes/.env`에 추가: `SEOUL_GENERAL_KEY`, `SEOUL_REALTIME_KEY`, `COMMUTE_ALLOWED_CHAT_IDS`, `COMMUTE_DEV_CHAT_ID`, `COMMUTE_DB_PATH`(단독 봇과 같은 DB 파일), 잠금 경로(단독 봇과 같은 파일)
+- [ ] Hermes 허용 사용자에는 본인만 넣는다(친구는 출근 메이트 허용 목록에만)
+- [ ] 단독 봇 끄기 → 플러그인 링크(`~/.hermes/plugins/commute-mate/`) → 엔진을 Hermes 환경에 설치 → `hermes plugins enable commute-mate` → 게이트웨이 시작
+- [ ] 게이트웨이 재부팅 뒤 자동 시작 등록
+- [ ] 확인: `/start` 온보딩, [나가요] 버튼, 일반 문장은 LLM 답, 친구 계정 일반 문장은 LLM에 안 닿음
+- [ ] 12/10 아침 Hermes 첫 출근. 문제가 나면 게이트웨이를 끄고 단독 봇을 켠다(같은 DB라 경로 유지)
+
+### 6. 보안 (전환 뒤)
+
+- [ ] 봇 토큰이 대화 기록에 남아 있다 → @BotFather `/revoke`로 새 토큰을 받아 `~/.hermes/.env`와 단독 봇 `.env`를 둘 다 바꾼다
+
+### 7. 이번 주
+
+- [ ] 12/11(금) 주간 요약(report.py)과 보고
+
 ## 운영
 
 ### 외부 생존 신호 (dead man's switch)
