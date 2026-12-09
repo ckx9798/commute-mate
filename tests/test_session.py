@@ -117,3 +117,33 @@ def test_transferring_can_retarget_cancel_and_expire():
 def test_go_after_expired_transfer_starts_over_from_first_leg():
     out, changed = apply(s(State.EXPIRED, leg=1, xfer_at=500), Ev.GO, now=900)
     assert changed and out.state is State.DEPARTING and out.leg == 0 and out.xfer_at is None
+
+
+# ---- 정정: 탑승 풀기, 되돌리기 ----
+
+def test_unboard_first_leg_back_to_departing():
+    from commute_mate.domain.session import Ev as E
+    out, changed = apply(s(State.RIDING, leg=0, version=2, train_key="2103@1", target_key="2103@1", board_mode="tap", acked=True, judge_seq=3), E.UNBOARD, now=9)
+    assert changed and out.state is State.DEPARTING and out.version == 3
+    assert out.train_key is None and out.target_key is None and out.board_mode is None
+    assert out.acked is False and out.judge_seq == 0 and out.countdown_msg_id is None
+
+
+def test_unboard_second_leg_back_to_transferring():
+    out, changed = apply(s(State.RIDING, leg=1, xfer_at=30000, train_key="4002@1"), Ev.UNBOARD, now=9)
+    assert changed and out.state is State.TRANSFERRING and out.xfer_at == 30000 and out.train_key is None
+
+
+def test_unboard_ignored_when_departing():
+    out, changed = apply(s(State.DEPARTING), Ev.UNBOARD, now=9)
+    assert changed is False and out.state is State.DEPARTING
+
+
+def test_restore_leaves_cancelled_and_bumps_version():
+    from commute_mate.domain.session import restore, snapshot
+    riding = s(State.RIDING, version=1, train_key="2103@1", undo="old")
+    snap = snapshot(riding)
+    cancelled, _ = apply(riding, Ev.CANCEL, now=9)
+    back = restore(cancelled, snap)
+    assert back.state is State.RIDING and back.version == 2 and back.undo is None
+    assert back.id == cancelled.id and back.train_key == "2103@1"

@@ -62,3 +62,12 @@ def test_timetable_cache():
     assert st.get_timetable("0234", 1, 1) is None
     st.put_timetable("0234", 1, 1, [{"TRAIN_NO": "1"}])
     assert st.get_timetable("0234", 1, 1) == [{"TRAIN_NO": "1"}]
+
+
+def test_store_loads_rows_without_new_fields():
+    import json
+    st = store()
+    old = {"chat_id": 10, "date": "2026-12-09", "state": "riding", "version": 1, "train_key": "2103@1"}
+    st.db.execute("INSERT INTO sessions (chat_id, date, state, data) VALUES (?,?,?,?)", (10, "2026-12-09", "riding", json.dumps(old)))
+    s = st.get_session(10, "2026-12-09")
+    assert s.undo is None and s.depart_at is None and s.quiet_before is None and s.train_key == "2103@1"

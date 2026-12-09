@@ -7,11 +7,14 @@
                   │            └─SKIP─▶ SKIPPED                 └ BOARD: 자동 탑승 확인(tap)
                   ├─SKIP─▶ SKIPPED     SKIPPED/EXPIRED ─GO/BOARD─▶ 구제
                   └─EXPIRE─▶ EXPIRED   활성 ─CANCEL─▶ CANCELLED   DONE·CANCELLED는 모든 이벤트를 흡수
+   UNBOARD(아직 안 탔음, version+1): RIDING/ALIGHTING ─▶ DEPARTING(1구간) 또는 TRANSFERRING(2구간)
+   되돌리기는 apply가 아니라 restore(직전 스냅숏)로 한다. CANCELLED에서도 돌아올 수 있다.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import json
+from dataclasses import asdict, dataclass, replace
 from enum import Enum
 
 
@@ -40,6 +43,7 @@ class Ev(str, Enum):
     ARRIVE = "arrive"
     TRANSFER = "transfer"
     EXPIRE = "expire"
+    UNBOARD = "unboard"
 
 
 ACTIVE = {State.PINGED, State.DEPARTING, State.RIDING, State.ALIGHTING, State.TRANSFERRING}
@@ -66,6 +70,24 @@ class Session:
     earlier_key: str | None = None
     leg: int = 0  # 0: 첫 구간, 1: 갈아탄 뒤 구간
     xfer_at: int | None = None  # 환승역 도착 시각(운행일 초)
+    undo: str | None = None  # 직전 정정 전 세션(snapshot JSON). 되돌리기 한 번에 쓴다
+    quiet_before: int | None = None  # 이 시각(운행일 초)보다 이른 알림 슬롯은 보내지 않는다(정정·되돌리기 뒤)
+    depart_at: int | None = None  # 오늘만 바꾼 출발 시각(운행일 초). 없으면 경로의 depart_time
+
+
+def snapshot(s: Session) -> str:
+    d = asdict(s)
+    d.pop("id")
+    d.pop("undo")
+    d["state"] = s.state.value
+    return json.dumps(d, ensure_ascii=False)
+
+
+def restore(cur: Session, snap: str) -> Session:
+    """스냅숏 시점으로 돌아간다. 버전을 올려 지난 버튼과 발송 기록이 새 상태에 섞이지 않게 한다."""
+    d = json.loads(snap)
+    d.update(id=cur.id, state=State(d["state"]), version=cur.version + 1, undo=None)
+    return Session(**d)
 
 
 def apply(s: Session, ev: Ev, now: int, train_key: str | None = None) -> tuple[Session, bool]:
@@ -100,6 +122,12 @@ def apply(s: Session, ev: Ev, now: int, train_key: str | None = None) -> tuple[S
         return replace(
             s, state=State.TRANSFERRING, leg=1, xfer_at=now, version=s.version + 1, train_key=None, target_key=None,
             target_judgment=None, board_mode=None, acked=False, countdown_msg_id=None, judge_seq=0, earlier_key=None,
+        ), True
+    if ev is Ev.UNBOARD and st in RIDE:
+        return replace(
+            s, state=State.TRANSFERRING if s.leg == 1 else State.DEPARTING, version=s.version + 1, train_key=None,
+            target_key=None, target_judgment=None, board_mode=None, earlier_key=None, countdown_msg_id=None,
+            judge_seq=0, acked=False,
         ), True
     if ev is Ev.EXPIRE and (st in PRE_RIDE or st is State.TRANSFERRING):
         return replace(s, state=State.EXPIRED), True
