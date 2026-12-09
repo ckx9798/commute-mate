@@ -24,7 +24,7 @@ import holidays
 from commute_mate import messages as M
 from commute_mate.clock import Clock, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
-from commute_mate.domain.departure import SEVERITY, Judgment, TrainETA, plan_departure
+from commute_mate.domain.departure import SEVERITY, TOLERANCE_S, Judgment, TrainETA, plan_departure
 from commute_mate.domain.ride import alight_eta, alight_slots, countdown_slots, due, remaining_stations
 from commute_mate.domain.session import Ev, Session, State, apply
 from commute_mate.domain.stations import LOOP_LINES, Station
@@ -344,11 +344,17 @@ class Engine:
         else:
             await self._tick_riding(s, ctx, now)
 
+    def _reach(self, ctx: Ctx, c: Candidate, floor: int, now: int) -> bool:
+        """승강장에 닿는 시각(floor) 전에 이 열차가 떠났다고 단정할 수 없으면 참.
+        지연 추정은 근거별 오차만큼 틀릴 수 있어(12/9: 지연된 이전 열차를 탔다) 그 오차를 더해 본다."""
+        d, basis = self._delay(ctx, c, now)
+        return c.board_dep + d + TOLERANCE_S.get(basis, 120) >= floor
+
     # ------------------------------------------------------------------ 출발
     def _earlier_departed(self, ctx: Ctx, target: Candidate, floor: int, now: int) -> Candidate | None:
         found = [
             c for c in ctx.cands
-            if c.board_dep < target.board_dep and self._dep_exp(ctx, c, now) >= floor and self._departed(ctx, c, now)
+            if c.board_dep < target.board_dep and self._reach(ctx, c, floor, now) and self._departed(ctx, c, now)
         ]
         return max(found, key=lambda c: c.board_dep) if found else None
 
@@ -554,7 +560,7 @@ class Engine:
         else:
             floor = (s.left_home_at + ctx.route["run_s"]) if s.left_home_at else now - 600
         board_cd = ctx.path[0]
-        reachable = [c for c in ctx.cands if self._dep_exp(ctx, c, now) >= floor]
+        reachable = [c for c in ctx.cands if self._reach(ctx, c, floor, now)]
         pick = None
         # 1) 승차역에 도착 상태로 관측된 열차
         for c in reachable:
@@ -566,9 +572,12 @@ class Engine:
         if pick is None:
             at_platform = [c for c in reachable if self._board_exp(ctx, c, now) - 60 <= now <= self._dep_exp(ctx, c, now) + 90]
             pick = max(at_platform, key=lambda c: c.board_dep) if at_platform else None
-        # 3) 목표 열차(아직 안 떠났거나 떠난 지 3분 안)
+        # 3) 목표 열차(승강장에 왔고, 아직 안 떠났거나 떠난 지 3분 안). 아직 오지 않은 열차는 탈 수 없다
         held = ctx.by_key.get(s.target_key) if s.target_key else None
-        if pick is None and held and (not self._departed(ctx, held, now) or now - self._dep_exp(ctx, held, now) <= 180):
+        if (
+            pick is None and held and now >= self._board_exp(ctx, held, now) - 60
+            and (not self._departed(ctx, held, now) or now - self._dep_exp(ctx, held, now) <= 180)
+        ):
             pick = held
         # 4) 가장 최근에 떠난 열차, 5) 다음에 올 열차
         if pick is None:

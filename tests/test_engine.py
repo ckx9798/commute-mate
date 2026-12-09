@@ -548,3 +548,29 @@ async def test_next_without_target_picks_upcoming_train_not_first_of_day(env):
     s = session(store)
     assert s.state is State.DEPARTING
     assert int(s.target_key.split("@")[1]) >= H(8, 30)
+
+
+# ---- 12/9 아침: 열차 판정 버그 (B1, B2) ----
+
+async def test_tap_on_delayed_earlier_train_without_realtime(env):
+    # B2: 08:05 나가요, 뛰면 08:10 도착. 2102(예정 출발 08:08:30)가 지연돼 08:09:50에 승강장에 있었다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await eng.tick()
+    clock.set(kst(2026, 12, 9, 8, 9, 50))
+    await eng.on_text(USER, "탔어요")
+    assert session(store).train_key.startswith("2102@")
+
+
+async def test_late_tap_never_picks_train_not_yet_arrived(env):
+    # B1: 08:14:30에 누름. 목표 2104는 08:16에야 온다. 탄 열차는 막 떠난 2103
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await eng.tick()
+    clock.set(kst(2026, 12, 9, 8, 14, 30))
+    await eng.on_text(USER, "탔어요")
+    assert session(store).train_key.startswith("2103@")
