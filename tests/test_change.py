@@ -140,3 +140,58 @@ async def test_past_alerts_not_resent_after_undo(env):
     assert session(store).train_key.startswith("2103@")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 18))
     assert sum(t.startswith("🔔 곧 신림") for t in msgr.texts(USER)) == 1
+
+
+# ---- 오늘 출발 시각 ----
+
+def pings(msgr):
+    return sum("곧 출근 시간" in t for t in msgr.texts(USER))
+
+
+async def test_depart_time_moves_today_ping(env):
+    eng, store, msgr, clock, pos = env
+    r = await eng.change(USER, "depart_time", time="09:00")
+    assert r.ok and r.text.startswith("✅ 오늘 출발을 09:00으로 바꿨어요") and "08:45에 알려 드릴게요" in r.text
+    assert session(store).depart_at == 9 * 3600
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 44, 45))
+    assert pings(msgr) == 0
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 45, 30))
+    assert pings(msgr) == 1
+
+
+async def test_depart_time_after_ping_pings_again(env):
+    eng, store, msgr, clock, pos = env
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 55, 30))
+    assert pings(msgr) == 1
+    clock.set(kst(2026, 12, 9, 8, 0))
+    assert (await eng.change(USER, "depart_time", time="8:40")).ok
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 24, 45))
+    assert pings(msgr) == 1
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25, 30))
+    assert pings(msgr) == 2
+
+
+async def test_depart_time_after_go_is_refused(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    r = await eng.change(USER, "depart_time", time="09:00")
+    assert r.ok is False and r.text == M.ALREADY_LEFT
+    assert session(store).depart_at is None
+
+
+async def test_depart_time_undo_restores_route_time(env):
+    eng, store, msgr, clock, pos = env
+    await eng.change(USER, "depart_time", time="09:00")
+    assert (await eng.change(USER, "undo")).ok
+    assert session(store).depart_at is None
+
+
+async def test_depart_time_refused_on_weekend_and_past_time(env):
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 12, 8, 0))  # 토요일
+    assert (await eng.change(USER, "depart_time", time="09:00")).text == M.NOT_COMMUTE_DAY
+    clock.set(kst(2026, 12, 9, 9, 0))
+    r = await eng.change(USER, "depart_time", time="08:10")
+    assert r.ok is False and r.text == M.TIME_PASSED

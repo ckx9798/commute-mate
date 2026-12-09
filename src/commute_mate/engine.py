@@ -333,8 +333,8 @@ class Engine:
         for chat, route in self.store.all_routes().items():
             if chat not in self.cfg.allowed or not self._commute_day(route, sd):
                 continue
-            dep = self._depart_s(route)
             s = self.store.get_session(chat, str(sd))
+            dep = s.depart_at if s and s.depart_at is not None else self._depart_s(route)  # 오늘만 바꾼 출발 시각이 우선
             if dep - self.cfg.ping_lead_s <= now <= dep + 1800 and (s is None or s.state is State.PINGED):
                 s = s or self.store.get_or_create_session(chat, str(sd))
                 if self.store.status(s.id, s.version, "ping", 1) in (None, "unknown"):
@@ -740,7 +740,7 @@ class Engine:
         sd, now = self._now()
         s = self.store.get_session(chat, str(sd))
         if action == "depart_time":
-            return ChangeResult(False, "아직 지원하지 않아요")
+            return await self._change_depart(chat, s, sd, now, time)
         if action == "skip":
             s = s or self.store.get_or_create_session(chat, str(sd))
             s2, ok = apply(s, Ev.SKIP, now)
@@ -789,6 +789,25 @@ class Engine:
         eta = alight_eta(c.alight_arr + self._delay(ctx, c, now)[0])
         text = M.changed_train(board_at, ctx.names[ctx.path[-1]], eta)
         return await self._commit(s, s2, sd, now, action, text, train=c.key, other=True)
+
+    async def _change_depart(self, chat: int, s: Session | None, sd: date, now: int, time: str | None) -> ChangeResult:
+        """오늘만 출발 시각을 바꾼다([나가요] 전). 버전을 올려 출근 알림·재질문·만료를 새 시각으로 다시 계산하게 한다."""
+        if not self._commute_day(self.store.get_route(chat) or {}, sd):
+            return ChangeResult(False, M.NOT_COMMUTE_DAY)
+        if s is not None and s.state is State.DONE:
+            return ChangeResult(False, M.ALREADY_DONE)
+        if s is not None and s.state in LIVE:
+            return ChangeResult(False, M.ALREADY_LEFT)
+        if s is not None and s.state not in (State.PINGED, State.SKIPPED, State.EXPIRED):
+            return ChangeResult(False, M.cant_change(s.state.value))
+        dep = _parse_hhmm((time or "").strip())
+        if dep is None:
+            return ChangeResult(False, M.WHICH_TIME)
+        if dep + 1800 < now:
+            return ChangeResult(False, M.TIME_PASSED)
+        s = s or self.store.get_or_create_session(chat, str(sd))
+        s2 = replace(s, state=State.PINGED, depart_at=dep, version=s.version + 1)
+        return await self._commit(s, s2, sd, now, "depart_time", M.changed_depart(dep, dep - self.cfg.ping_lead_s, now))
 
     async def _commit(
         self, prev: Session, s2: Session, sd: date, now: int, action: str, text: str, train: str | None = None, other: bool = False,
