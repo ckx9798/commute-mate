@@ -172,7 +172,8 @@ async def test_full_morning_without_realtime(env):
     assert s.state is State.RIDING and s.board_mode == "auto" and s.train_key.startswith("2104@")
     boarded = [t for t in msgr.texts(USER) if "탄 걸로 볼게요" in t][0]
     assert "신림 08:23 도착 예정" in boarded and "첫 알림 08:18" in boarded
-    assert "이전 열차 탔어요" in boarded  # 뛰어서 08:12를 탔을 가능성 안내
+    assert "이전 열차 탔어요" not in boarded
+    assert any(t.startswith(M.CHOOSE_HEAD) for t in msgr.texts(USER))  # 뛰어서 이전 열차를 탔을 수도 있어 묻는다
 
     await run_until(eng, clock, kst(2026, 12, 9, 8, 21, 5))
     assert any(t.startswith("🔔 곧 신림") for t in msgr.texts(USER))
@@ -275,12 +276,16 @@ async def test_next_boarded_switches_train(env):
     clock.set(kst(2026, 12, 9, 8, 5))
     await eng.on_text(USER, "나가요")
     await eng.tick()
+    clock.set(kst(2026, 12, 9, 8, 12, 20))
     await eng.on_text(USER, "탔어요")
     s1 = session(store)
-    await eng.on_callback(USER, cb_for(msgr, "nextb"))
+    await eng.on_callback(USER, cb_for(msgr, "other"))
+    nxt = [d for d in msgr.button_data() if ":pk-2104@" in d]
+    assert nxt
+    await eng.on_callback(USER, nxt[0])
     s2 = session(store)
-    assert s2.version == s1.version + 1 and s2.train_key != s1.train_key
-    old = M.cb(s1.id, s1.version, "nextb")
+    assert s2.version == s1.version + 1 and s2.train_key.startswith("2104@")
+    old = M.cb(s1.id, s1.version, "other")
     assert await eng.on_callback(USER, old) == M.STALE
 
 
@@ -344,7 +349,7 @@ async def test_tap_when_earlier_run_train_at_platform_picks_that_train(env):
     assert s.train_key.startswith("2103@")
     boarded = [t for t in msgr.texts(USER) if "탑승 확인" in t][0]
     assert "08:12 열차(2103호)" in boarded and "신림 08:19 도착 예정" in boarded
-    assert "v1:" in cb_for(msgr, "nextb")
+    assert "v1:" in cb_for(msgr, "other")
 
 
 async def test_stale_onboarding_button_after_registration_does_not_hijack_text(env):
@@ -562,6 +567,7 @@ async def test_tap_on_delayed_earlier_train_without_realtime(env):
     clock.set(kst(2026, 12, 9, 8, 9, 50))
     await eng.on_text(USER, "탔어요")
     assert session(store).train_key.startswith("2102@")
+    assert not any("어느 열차" in t for t in msgr.texts(USER))  # 탔을 법한 열차가 하나뿐이면 묻지 않는다
 
 
 async def test_late_tap_never_picks_train_not_yet_arrived(env):
@@ -574,3 +580,113 @@ async def test_late_tap_never_picks_train_not_yet_arrived(env):
     clock.set(kst(2026, 12, 9, 8, 14, 30))
     await eng.on_text(USER, "탔어요")
     assert session(store).train_key.startswith("2103@")
+    assert not any("어느 열차" in t for t in msgr.texts(USER))
+
+
+# ---- 애매하면 묻기, [다른 열차 탔어요]·[오늘 그만]·[되돌리기] ----
+
+def labels(sent):
+    return [label for row in sent.buttons or [] for label, _ in row]
+
+
+def choose_msgs(msgr):
+    return [x for x in msgr.sent if x.text.startswith(M.CHOOSE_HEAD)]
+
+
+async def test_tap_with_two_plausible_trains_asks(env):
+    # 12/9 아침 재현: 시간표 기준으로 08:08 열차가 지연돼 있었는지 알 수 없다 → 먼저 08:12로 정하고 묻는다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await eng.tick()
+    clock.set(kst(2026, 12, 9, 8, 12))
+    await eng.on_text(USER, "탔어요")
+    s1 = session(store)
+    assert s1.train_key.startswith("2103@")
+    ask = choose_msgs(msgr)
+    assert len(ask) == 1
+    assert any(lb.startswith("08:08") for lb in labels(ask[0])) and any(lb.startswith("08:12") for lb in labels(ask[0]))
+    assert "아직 안 탔어요" in labels(ask[0])
+    pk = [d for row in ask[0].buttons for _, d in row if ":pk-2102@" in d][0]
+    assert await eng.on_callback(USER, pk) is None
+    s2 = session(store)
+    assert s2.train_key.startswith("2102@") and s2.version == s1.version + 1
+
+
+async def test_auto_board_asks_when_earlier_train_possible(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 17, 45))
+    assert session(store).train_key.startswith("2104@")
+    ask = choose_msgs(msgr)
+    assert len(ask) == 1
+    lbs = labels(ask[0])
+    assert all(any(lb.startswith(t) for lb in lbs) for t in ("08:08", "08:12", "08:16"))
+
+
+async def test_other_button_lists_choices_and_unboard(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await eng.tick()
+    clock.set(kst(2026, 12, 9, 8, 14, 30))
+    await eng.on_text(USER, "탔어요")
+    await eng.on_callback(USER, cb_for(msgr, "other"))
+    assert msgr.sent[-1].text.startswith(M.CHOOSE_HEAD)
+    await eng.on_callback(USER, cb_for(msgr, "unboard"))
+    s = session(store)
+    assert s.state is State.DEPARTING and s.train_key is None
+
+
+async def test_cancel_button_on_countdown_then_undo(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    countdown = [x for x in msgr.sent if "열차까지" in x.text][0]
+    assert any(d.endswith(":cancel") for row in countdown.buttons for _, d in row)
+    await eng.on_callback(USER, cb_for(msgr, "cancel"))
+    assert session(store).state is State.CANCELLED
+    await eng.on_callback(USER, cb_for(msgr, "undo"))
+    assert session(store).state is State.DEPARTING
+
+
+async def test_stale_pick_after_change(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await eng.tick()
+    clock.set(kst(2026, 12, 9, 8, 12))
+    await eng.on_text(USER, "탔어요")
+    ask = choose_msgs(msgr)[0]
+    pks = [d for row in ask.buttons for _, d in row if ":pk-" in d]
+    to_2102 = [d for d in pks if ":pk-2102@" in d][0]
+    to_2103 = [d for d in pks if ":pk-2103@" in d][0]
+    await eng.on_callback(USER, to_2102)
+    assert session(store).train_key.startswith("2102@")
+    assert await eng.on_callback(USER, to_2103) == M.STALE
+    assert session(store).train_key.startswith("2102@")
+
+
+async def test_unboard_on_second_leg_returns_to_transfer(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 32))
+    s = session(store)
+    assert s.state in (State.RIDING, State.ALIGHTING) and s.leg == 1 and s.train_key.startswith("4002@")
+    await eng.on_callback(USER, cb_for(msgr, "other"))
+    await eng.on_callback(USER, cb_for(msgr, "unboard"))
+    s = session(store)
+    assert s.state is State.TRANSFERRING and s.leg == 1
+    assert all(c.key.startswith("40") for c in await eng.train_choices(USER))
+    # 이미 떠난 4002를 다시 목표로 잡아 곧바로 자동 탑승하지 않는다
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 33))
+    s = session(store)
+    assert s.state is State.TRANSFERRING and s.target_key.startswith("4003@")

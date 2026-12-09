@@ -107,7 +107,10 @@ def countdown(
 
 
 def countdown_buttons(sid: int, version: int) -> list:
-    return [[("탔어요", cb(sid, version, "board")), ("다음 열차 탈게요", cb(sid, version, "next"))]]
+    return [
+        [("탔어요", cb(sid, version, "board")), ("다음 열차 탈게요", cb(sid, version, "next"))],
+        [("오늘 그만", cb(sid, version, "cancel"))],
+    ]
 
 
 NO_TRAIN = "😓 지금 탈 수 있는 열차 정보를 못 찾았어요. 열차를 타면 [탔어요]를 눌러 주세요."
@@ -126,7 +129,6 @@ def boarded(
     first_alert: int,
     basis: str,
     delay: int,
-    earlier_arr: int | None = None,
     transfer: tuple[str, str, int | None] | None = None,
 ) -> str:
     """transfer=(갈아탈 호선, 최종 하차역, 최종 도착 예정 또는 None)."""
@@ -136,16 +138,11 @@ def boarded(
         line2, dest, dest_eta = transfer
         lines.append(f"{alight}에서 {line2} 갈아타기 → {dest} {hhmm(dest_eta)}쯤 도착" if dest_eta is not None else f"{alight}에서 {line2} 갈아타기 → {dest}")
     lines.append(basis_label(basis, delay))
-    if earlier_arr is not None:
-        lines.append(f"뛰어서 {hhmm(earlier_arr)} 열차를 타셨다면 [이전 열차 탔어요]를 눌러 주세요")
     return "\n".join(lines)
 
 
-def boarded_buttons(sid: int, version: int, earlier: bool = False) -> list:
-    row = [("다음 열차 탔어요", cb(sid, version, "nextb"))]
-    if earlier:
-        row.insert(0, ("이전 열차 탔어요", cb(sid, version, "prevb")))
-    return [row]
+def boarded_buttons(sid: int, version: int) -> list:
+    return [[("다른 열차 탔어요", cb(sid, version, "other"))], [("오늘 그만", cb(sid, version, "cancel"))]]
 
 
 def alight1(alight: str, remaining: int, eta: int, basis: str, delay: int, transfer: str | None = None) -> str:
@@ -212,3 +209,19 @@ def changed_target(board_time: int) -> str:
 
 def undo_buttons(sid: int, version: int) -> list:
     return [[("되돌리기", cb(sid, version, "undo"))]]
+
+
+CHOOSE_HEAD = "🤔 어느 열차 타셨어요?"
+
+
+def choice_label(c) -> str:
+    """c: TrainChoice(key, train_no, board_at, delay, status). engine을 import하지 않으려고 속성으로만 다룬다."""
+    late = f" ({max(1, round(c.delay / 60))}분 늦음)" if c.delay >= 60 else ""
+    return f"{hhmm(c.board_at)}{late}"
+
+
+def choose(sid: int, version: int, choices: list) -> tuple[str, list]:
+    trains = [(choice_label(c), cb(sid, version, f"pk-{c.key}")) for c in choices]
+    rows = [trains[i:i + 2] for i in range(0, len(trains), 2)]
+    rows.append([("아직 안 탔어요", cb(sid, version, "unboard"))])
+    return f"{CHOOSE_HEAD}\n고르지 않으면 지금 열차로 계속 안내할게요.", rows

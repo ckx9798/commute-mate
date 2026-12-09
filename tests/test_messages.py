@@ -40,9 +40,40 @@ def test_countdown_offers_earlier_run_option():
     assert "뛰면 08:12도 가능" in t and "[탔어요]" in t
 
 
-def test_boarded_mentions_earlier_train_when_possible():
-    t = M.boarded("auto", H(8, 16), "2104", "신림", eta=H(8, 23, 30), first_alert=H(8, 18, 30), basis="tt", delay=0, earlier_arr=H(8, 12))
-    assert "08:12" in t and "[이전 열차 탔어요]" in t
+def test_boarded_buttons_offer_other_train_and_stop():
+    data = [d for row in M.boarded_buttons(7, 2) for _, d in row]
+    assert data == ["v1:7:2:other", "v1:7:2:cancel"]
+    assert not any(d.endswith(("nextb", "prevb")) for d in data)
+
+
+class _Choice:
+    def __init__(self, key, board_at, delay, status="departed"):
+        self.key, self.train_no, self.board_at, self.delay, self.status = key, key.split("@")[0], board_at, delay, status
+
+
+def test_choice_label_shows_delay_only_when_a_minute_or_more():
+    assert M.choice_label(_Choice("2102@29310", H(8, 8), 180)) == "08:08 (3분 늦음)"
+    assert M.choice_label(_Choice("2103@29550", H(8, 12), 40)) == "08:12"
+
+
+def test_choose_lists_trains_and_not_boarded():
+    text, buttons = M.choose(7, 2, [_Choice("2102@29310", H(8, 8), 0), _Choice("2103@29550", H(8, 12), 0, "platform")])
+    assert text.startswith(M.CHOOSE_HEAD)
+    data = [d for row in buttons for _, d in row]
+    assert data == ["v1:7:2:pk-2102@29310", "v1:7:2:pk-2103@29550", "v1:7:2:unboard"]
+
+
+def test_all_button_data_fit_telegram_limit():
+    sid, ver = 99999999, 9999
+    many = [_Choice(f"S{9000 + i}@{90000 + i}", H(8, i), 600) for i in range(4)]
+    groups = [
+        M.ping(sid, ver, "서울대벤처타운")[1], M.reping(sid, ver)[1], M.countdown_buttons(sid, ver), M.boarded_buttons(sid, ver),
+        M.ack_buttons(sid, ver), M.undo_buttons(sid, ver), M.choose(sid, ver, many)[1],
+    ]
+    for buttons in groups:
+        for row in buttons:
+            for _, d in row:
+                assert len(d.encode()) <= 64, d
 
 
 def test_station_particle_follows_last_syllable():
