@@ -236,3 +236,22 @@ def changed_depart(dep: int, ping_at: int, now: int) -> str:
     when = f"{hhmm(ping_at)}에 알려 드릴게요" if ping_at > now else "곧 출근 알림을 보낼게요"
     return f"✅ 오늘 출발을 {hhmm(dep)}으로 바꿨어요. {when}"
 RESET = "오늘 세션을 지웠어요. [나가요]부터 다시 시험할 수 있어요."
+
+
+_CHOICE_KO = {"departed": "떠남", "platform": "승강장", "coming": "곧 옴"}
+
+
+def status_context(
+    now: int, state_ko: str, target: tuple[int, str] | None, boarded: tuple[int, str] | None, alight: str, eta: int | None, choices: list,
+) -> str:
+    """Hermes pre_llm_call로 사용자 메시지 뒤에 붙는 지금 상황. target·boarded = (승차 시각, 열차 번호)."""
+    lines = [f"[출근 메이트 · 지금 {hhmm(now)}] {state_ko}"]
+    if boarded is not None:
+        lines.append(f"탄 열차: {hhmm(boarded[0])} ({boarded[1]}호)" + (f" → {alight} {hhmm(eta)} 도착 예정" if eta is not None else ""))
+    elif target is not None:
+        lines.append(f"탈 열차: {hhmm(target[0])} ({target[1]}호)")
+    if choices:
+        near = [f"{hhmm(c.board_at)} {_CHOICE_KO.get(c.status, c.status)}" + (f"(+{round(c.delay / 60)}분)" if c.delay >= 60 else "") for c in choices]
+        lines.append("주변 열차: " + " · ".join(near))
+    lines.append("열차나 출발을 바꾸려면 commute_change 도구를 쓰세요. 결과는 봇이 따로 보내니 답은 한 줄로 하세요.")
+    return "\n".join(lines)

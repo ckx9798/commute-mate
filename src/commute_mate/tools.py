@@ -1,7 +1,8 @@
-"""LLM 조회 도구. Hermes LLM이 출근 메이트 데이터를 읽을 때 쓴다. 모두 읽기만 한다.
+"""LLM 도구. Hermes LLM이 출근 메이트 데이터를 읽고(조회 3개), 오늘 출근을 고칠 때(commute_change) 쓴다.
 
-경로 변경, 알림 끄기 같은 쓰기는 LLM에 맡기지 않는다(틀리면 안 되는 부분이라 버튼·온보딩으로만).
-도구는 게이트웨이의 다른 스레드에서 불릴 수 있어 엔진의 연결을 쓰지 않고 호출마다 DB 연결을 따로 연다.
+도구는 부른 사람 자신의 출근만 다룬다(chat_of가 None이면 거절). 경로 자체(역·환승)는 바꾸지 않는다(/start로만).
+commute_change는 엔진의 정정 함수(Engine.change)를 부른다. 규칙은 엔진에 있고, 버튼도 같은 함수를 쓴다.
+도구는 게이트웨이의 다른 스레드에서 불릴 수 있어 조회는 엔진의 연결을 쓰지 않고 호출마다 DB 연결을 따로 연다.
 조회 함수는 dict를 돌려주고, Hermes 핸들러는 그것을 JSON 문자열로 돌려준다(Hermes 도구 계약: 문자열).
 시각은 KST "HH:MM"이다.
 """
@@ -10,10 +11,11 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta
+from typing import Callable
 
 from commute_mate.clock import KST, hhmm, service_date
 from commute_mate.domain.session import Session
-from commute_mate.engine import Engine
+from commute_mate.engine import CHANGE_ACTIONS, Engine
 from commute_mate.messages import STATE_KO
 from commute_mate.store import Store
 
@@ -41,6 +43,31 @@ SCHEMAS = {
         },
     },
 }
+
+
+SCHEMAS["commute_change"] = {
+    "description": (
+        "오늘 출근 알림을 고친다. 사용자가 탄 열차('앞 열차 탔어', '8시 41분 거 탔어'), 탈 열차('다음 열차 탈게'), "
+        "오늘 출발 시각('오늘 9시에 나갈게', [나가요] 전에만), 아직 안 탔음, 오늘 그만, 오늘 쉼, 되돌리기를 말할 때 쓴다. "
+        "바로 적용되고, 결과는 봇이 [되돌리기] 버튼과 함께 따로 보내니 너의 답은 한 줄로 짧게 한다. "
+        "ok가 false이고 choices가 있으면 그 열차들(시각·상태)을 보여 주고 사용자에게 고르게 한 뒤 고른 열차의 key로 다시 부른다. "
+        "경로 자체(승차역·하차역·환승)는 바꿀 수 없다. 사용자에게 /start로 다시 등록하라고 안내한다."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string", "enum": list(CHANGE_ACTIONS),
+                "description": "boarded: 탄 열차 / target: 탈 열차([나가요] 뒤, 타기 전) / not_boarded: 아직 안 탔음 / "
+                               "depart_time: 오늘 출발 시각([나가요] 전) / stop: 오늘 그만 / skip: 오늘 쉼 / undo: 직전 변경 되돌리기",
+            },
+            "train": {"type": "string", "description": "boarded·target의 열차: 승차역 시각 'HH:MM'(예: '08:41'), 'prev'(지금 열차의 앞 열차), 'next'(다음 열차), 또는 choices의 key"},
+            "time": {"type": "string", "description": "depart_time의 출발 시각 'HH:MM'"},
+        },
+        "required": ["action"],
+    },
+}
+NOT_YOURS = {"error": "이 대화에서는 출근 정보를 다룰 수 없어요"}
 
 
 def _kst(iso: str | None) -> str | None:
@@ -148,20 +175,26 @@ def history_info(store: Store, chat: int, now: datetime, days: int = 7) -> dict:
 
 
 class CommuteTools:
-    """Hermes register_tool용 핸들러 묶음. 호출마다 DB를 새로 연다."""
+    """Hermes register_tool용 핸들러 묶음. 조회는 호출마다 DB를 새로 연다.
 
-    def __init__(self, db_path: str, chat_id: int, clock=None):
+    chat_of: 이 호출을 부른 사람의 chat(허용 목록 밖이면 None). change: (chat, args) → 결과 dict, 엔진 루프에서 정정을 실행한다."""
+
+    def __init__(self, db_path: str, chat_of: Callable[[], int | None], clock=None, change: Callable[[int, dict], dict] | None = None):
         self.db_path = db_path
-        self.chat_id = chat_id
+        self.chat_of = chat_of
+        self.change = change
         self._now = clock or (lambda: datetime.now(KST))
 
     def _store(self) -> Store:
         return Store(self.db_path)
 
     def _run(self, fn, *args) -> str:
+        chat = self.chat_of()
+        if chat is None:
+            return json.dumps(NOT_YOURS, ensure_ascii=False)
         store = self._store()
         try:
-            return json.dumps(fn(store, self.chat_id, *args), ensure_ascii=False)
+            return json.dumps(fn(store, chat, *args), ensure_ascii=False)
         finally:
             store.db.close()
 
@@ -174,5 +207,22 @@ class CommuteTools:
     def commute_history(self, args: dict | None = None, **_) -> str:
         return self._run(history_info, self._now(), (args or {}).get("days", 7))
 
+    def commute_change(self, args: dict | None = None, **_) -> str:
+        args = {k: v for k, v in (args or {}).items() if k in ("action", "train", "time") and v not in (None, "")}
+        chat = self.chat_of()
+        if chat is None or self.change is None:
+            out = NOT_YOURS if chat is None else {"ok": False, "error": "지금은 출근을 고칠 수 없어요"}
+        elif args.get("action") not in CHANGE_ACTIONS:
+            out = {"ok": False, "error": f"action은 {', '.join(CHANGE_ACTIONS)} 중 하나예요"}
+        else:
+            try:
+                out = self.change(chat, args)
+            except Exception as e:  # 엔진이 이 프로세스에 없음, 시간 초과 등
+                out = {"ok": False, "error": f"출근 메이트에 닿지 못했어요: {e or type(e).__name__}"}
+        return json.dumps(out, ensure_ascii=False)
+
     def handlers(self) -> dict:
-        return {"commute_route": self.commute_route, "commute_today": self.commute_today, "commute_history": self.commute_history}
+        h = {"commute_route": self.commute_route, "commute_today": self.commute_today, "commute_history": self.commute_history}
+        if self.change is not None:
+            h["commute_change"] = self.commute_change
+        return h

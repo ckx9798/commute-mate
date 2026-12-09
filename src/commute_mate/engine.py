@@ -989,6 +989,26 @@ class Engine:
             return None
         return M.STALE
 
+    async def status_context(self, chat: int) -> str | None:
+        """출근 중([나가요]부터 도착까지)이면 지금 상황 몇 줄, 아니면 None. Hermes가 사용자 메시지마다 붙인다."""
+        sd, now = self._now()
+        s = self.store.get_session(chat, str(sd))
+        if s is None or s.state not in LIVE:
+            return None
+        ctx = await self._ctx(chat, sd, self._session_leg(s))
+        state_ko = M.STATE_KO.get(s.state.value, s.state.value)
+        if ctx is None:
+            return M.status_context(now, state_ko, None, None, "", None, [])
+        target = ctx.by_key.get(s.target_key or "") if s.state not in RIDE else None
+        train = ctx.by_key.get(s.train_key or "") if s.state in RIDE else None
+        eta = alight_eta(train.alight_arr + self._delay(ctx, train, now)[0]) if train else None
+        return M.status_context(
+            now, state_ko,
+            (self._board_exp(ctx, target, now), target.train_no) if target else None,
+            (self._board_exp(ctx, train, now), train.train_no) if train else None,
+            ctx.names[ctx.path[-1]], eta, self._choices(ctx, now),
+        )
+
     async def reset_today(self, chat: int) -> None:
         """시험용. 오늘 세션을 지우고 그 chat의 열차 정보 캐시를 버린다. 같은 날 [나가요]부터 다시 할 수 있다."""
         sd, _ = self._now()

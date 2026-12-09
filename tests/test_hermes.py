@@ -200,3 +200,102 @@ def test_locked_out_engine_not_wired():
     plugin = CommutePlugin(_cfg(), engine_factory=lambda _m: SpyEngine(), lock=lambda _p: None)
     plugin.factory(app, None)
     assert plugin.disabled and not any(app.handlers.values())
+
+
+# ---------------------------------------------------------------- 부른 사람, 루프 다리, pre_llm_call
+def test_caller_chat():
+    from commute_mate.hermes import caller_chat
+
+    cfg = PluginConfig(general_key="k", realtime_key=None, allowed={USER, DEV}, dev_chat_id=DEV, db_path=":memory:", lock_path="/x")
+
+    def env(platform, chat=""):
+        return {"HERMES_SESSION_PLATFORM": platform, "HERMES_SESSION_CHAT_ID": chat}.get
+
+    assert caller_chat(cfg, env("telegram", str(USER))) == USER
+    assert caller_chat(cfg, env("telegram", str(STRANGER))) is None
+    assert caller_chat(cfg, env("telegram", "")) is None
+    assert caller_chat(cfg, env("cli")) == DEV  # 채팅이 없는 곳은 소유자
+    assert caller_chat(cfg, env("")) == DEV
+    assert caller_chat(cfg, env("discord", str(USER))) is None
+
+
+@pytest.fixture
+def loop_thread():
+    import asyncio
+    import threading
+
+    loop = asyncio.new_event_loop()
+    t = threading.Thread(target=loop.run_forever, daemon=True)
+    t.start()
+    yield loop, t
+    loop.call_soon_threadsafe(loop.stop)
+    t.join(2)
+    loop.close()
+
+
+def _plugin_on(loop_thread, engine):
+    loop, t = loop_thread
+    plugin = CommutePlugin(_cfg(), engine_factory=lambda _m: engine, lock=lambda _p: object())
+    plugin.engine = engine
+    plugin.loop, plugin._loop_thread = loop, t.ident
+    return plugin
+
+
+def test_call_runs_on_loop_thread(loop_thread):
+    import threading
+
+    plugin = _plugin_on(loop_thread, SpyEngine())
+
+    async def where():
+        return threading.get_ident()
+
+    assert plugin.call(lambda: where()) == loop_thread[1].ident
+
+
+async def test_call_from_loop_thread_refuses():
+    plugin = CommutePlugin(_cfg(), engine_factory=lambda _m: SpyEngine(), lock=lambda _p: object())
+    plugin.engine = SpyEngine()
+    plugin._capture_loop()  # 이 테스트가 도는 루프 = 게이트웨이 루프
+
+    async def nothing():
+        return 1
+
+    with pytest.raises(RuntimeError):
+        plugin.call(lambda: nothing())
+
+
+def test_call_without_engine_refuses():
+    plugin = CommutePlugin(_cfg(), engine_factory=lambda _m: SpyEngine(), lock=lambda _p: object())
+    with pytest.raises(RuntimeError):
+        plugin.call(lambda: None)
+
+
+class ContextEngine(SpyEngine):
+    def __init__(self):
+        super().__init__()
+        self.asked = []
+
+    async def status_context(self, chat):
+        self.asked.append(chat)
+        return "X"
+
+    async def change(self, chat, action, train=None, time=None):
+        from commute_mate.engine import ChangeResult, TrainChoice
+
+        return ChangeResult(False, M.WHICH_TRAIN, (TrainChoice("2102@29310", "2102", 8 * 3600 + 8 * 60, 180, "departed"),))
+
+
+def test_pre_llm_call_hook(loop_thread):
+    eng = ContextEngine()
+    plugin = _plugin_on(loop_thread, eng)
+    assert plugin.pre_llm_call(platform="telegram", sender_id=str(USER), session_id="s", user_message="앞 열차 탔어") == {"context": "X"}
+    assert plugin.pre_llm_call(platform="cli", sender_id=str(USER)) is None
+    assert plugin.pre_llm_call(platform="telegram", sender_id=str(STRANGER)) is None
+    assert eng.asked == [USER]
+
+
+def test_change_for_tool_maps_result(loop_thread):
+    plugin = _plugin_on(loop_thread, ContextEngine())
+    out = plugin.change_for_tool(USER, {"action": "boarded", "train": "07:00"})
+    assert out == {"ok": False, "result": M.WHICH_TRAIN,
+                   "choices": [{"key": "2102@29310", "time": "08:08", "train_no": "2102", "status": "departed", "delay_min": 3}]}

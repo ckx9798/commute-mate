@@ -195,3 +195,17 @@ async def test_depart_time_refused_on_weekend_and_past_time(env):
     clock.set(kst(2026, 12, 9, 9, 0))
     r = await eng.change(USER, "depart_time", time="08:10")
     assert r.ok is False and r.text == M.TIME_PASSED
+
+
+async def test_status_context_only_while_commuting(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    assert await eng.status_context(USER) is None
+    await eng.on_text(USER, "나가요")
+    text = await eng.status_context(USER)
+    assert text.startswith("[출근 메이트 · 지금 08:05]") and "commute_change" in text and "탈 열차: 08:16" in text
+    clock.set(kst(2026, 12, 9, 8, 12, 20))
+    await eng.on_text(USER, "탔어요")
+    text = await eng.status_context(USER)
+    assert "탄 열차: 08:12 (2103호) → 신림 08:19 도착 예정" in text and "주변 열차:" in text

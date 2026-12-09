@@ -62,7 +62,7 @@ async def test_history_counts(env):  # noqa: F811
 def test_tools_open_their_own_connection(tmp_path):
     db = str(tmp_path / "c.db")
     Store(db).save_route(USER, ROUTE)
-    tools = CommuteTools(db, USER, clock=lambda: kst(2026, 12, 9, 7, 0))
+    tools = CommuteTools(db, lambda: USER, clock=lambda: kst(2026, 12, 9, 7, 0))
     out = tools.commute_route({})
     assert isinstance(out, str)  # Hermes 도구 계약: 문자열만 받는다
     assert json.loads(out)["legs"][0]["board"] == NAMES[234]
@@ -82,7 +82,7 @@ def test_register_tools_with_owner(tmp_path):
     cfg = PluginConfig(general_key="k", realtime_key=None, allowed={USER, 77}, dev_chat_id=USER,
                        db_path=str(tmp_path / "c.db"), lock_path="/unused")
     ctx = FakeCtx()
-    assert register_tools(ctx, cfg) == list(SCHEMAS)
+    assert register_tools(ctx, cfg) == [n for n in SCHEMAS if n != "commute_change"]
     t = ctx.tools["commute_history"]
     assert t["toolset"] == "commute" and t["schema"]["name"] == "commute_history"
     assert t["schema"]["parameters"]["properties"]["days"]["maximum"] == 31
@@ -94,3 +94,49 @@ def test_owner_choice():
     assert PluginConfig(allowed={5, 9}, dev_chat_id=9, **base).owner == 9
     assert PluginConfig(allowed={5, 9}, dev_chat_id=1, **base).owner == 5
     assert PluginConfig(allowed=set(), dev_chat_id=None, **base).owner is None
+
+
+def test_tools_refuse_when_caller_unknown(tmp_path):
+    tools = CommuteTools(str(tmp_path / "c.db"), lambda: None)
+    assert "error" in json.loads(tools.commute_route({}))
+    assert "error" in json.loads(tools.commute_change({"action": "stop"}))
+
+
+def test_change_tool_rejects_stranger(tmp_path):
+    calls = []
+    tools = CommuteTools(str(tmp_path / "c.db"), lambda: None, change=lambda chat, args: calls.append(chat) or {})
+    assert "error" in json.loads(tools.commute_change({"action": "boarded", "train": "prev"}))
+    assert calls == []
+
+
+def test_change_tool_returns_result_json(tmp_path):
+    seen = []
+    tools = CommuteTools(str(tmp_path / "c.db"), lambda: USER,
+                         change=lambda chat, args: seen.append((chat, args)) or {"ok": True, "result": "✅", "choices": []})
+    out = tools.commute_change({"action": "boarded", "train": "08:08"}, task_id="t")
+    assert isinstance(out, str) and json.loads(out)["ok"] is True
+    assert seen == [(USER, {"action": "boarded", "train": "08:08"})]
+    assert "error" in json.loads(tools.commute_change({"action": "fly"}))  # 모르는 동작은 엔진까지 가지 않는다
+    assert len(seen) == 1
+
+
+def test_change_tool_reports_engine_unavailable(tmp_path):
+    def boom(chat, args):
+        raise RuntimeError("엔진 없음")
+
+    tools = CommuteTools(str(tmp_path / "c.db"), lambda: USER, change=boom)
+    out = json.loads(tools.commute_change({"action": "stop"}))
+    assert out["ok"] is False and "error" in out
+
+
+def test_register_tools_with_plugin_adds_change(tmp_path):
+    from commute_mate.hermes import CommutePlugin
+
+    cfg = PluginConfig(general_key="k", realtime_key=None, allowed={USER}, dev_chat_id=USER,
+                       db_path=str(tmp_path / "c.db"), lock_path="/unused")
+    ctx = FakeCtx()
+    names = register_tools(ctx, cfg, CommutePlugin(cfg))
+    assert names == ["commute_route", "commute_today", "commute_history", "commute_change"]
+    schema = ctx.tools["commute_change"]["schema"]["parameters"]
+    assert schema["required"] == ["action"] and "depart_time" in schema["properties"]["action"]["enum"]
+    assert register_tools(FakeCtx(), cfg) == ["commute_route", "commute_today", "commute_history"]

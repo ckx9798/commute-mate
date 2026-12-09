@@ -5,7 +5,11 @@
 - 그 밖의 문장은 Hermes(LLM)로 간다. 허용 목록 밖 사람의 문장은 엔진이 잡지 않으므로 Hermes 사용자 확인이 막는다.
 - Hermes의 /status와 겹치지 않게 엔진의 개발자 상태 명령은 /cmstatus로 받는다.
 - 15초 tick, 60초 minute_check, 시작 시 recover를 게이트웨이 이벤트 루프 위의 태스크로 돌린다.
-- LLM 조회 도구 3개(commute_route, commute_today, commute_history)를 "commute" 도구 묶음으로 등록한다(읽기 전용).
+- LLM 도구 4개를 "commute" 도구 묶음으로 등록한다. 조회 3개(commute_route, commute_today, commute_history)와
+  정정 1개(commute_change). 도구는 부른 사람 자신의 출근만 다룬다(caller_chat).
+- 도구와 pre_llm_call 훅은 게이트웨이의 다른 스레드에서 불린다. 엔진은 게이트웨이 루프 위에 있으므로
+  잡아 둔 루프로 코루틴을 넘겨(run_coroutine_threadsafe) 부른다(CommutePlugin.call).
+- pre_llm_call: 출근 중이면 사용자 메시지마다 지금 상황(Engine.status_context)을 붙인다.
 - 단독 봇과 같은 잠금 파일을 잡아, 같은 DB로 엔진 두 개가 동시에 돌지 않게 한다.
 
 설정은 이 레포의 .env(단독 봇과 같은 파일)에서 읽는다. 프로세스 환경변수가 있으면 그것이 이기고,
@@ -22,9 +26,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable, TypeVar
+
+T = TypeVar("T")
 
 log = logging.getLogger("commute_mate.hermes")
 
@@ -121,6 +128,27 @@ def try_lock(path: str):
     return fh
 
 
+LOCAL_SURFACES = ("", "cli", "local", "desktop", "tui")  # 채팅이 없는 곳: 소유자로 본다
+
+
+def _session_env() -> Callable[[str], str | None]:
+    try:
+        from gateway.session_context import get_session_env
+    except Exception:  # Hermes 밖(테스트, 단독 실행)
+        return os.environ.get
+    return lambda name: get_session_env(name, "")
+
+
+def caller_chat(cfg: PluginConfig, env: Callable[[str], str | None] | None = None) -> int | None:
+    """이 도구 호출을 부른 사람의 chat. 텔레그램이면 그 chat(허용 목록 밖이면 None), 채팅이 없는 곳이면 소유자."""
+    env = env or _session_env()
+    platform = (env("HERMES_SESSION_PLATFORM") or "").strip().lower()
+    if platform == "telegram":
+        raw = (env("HERMES_SESSION_CHAT_ID") or "").strip()
+        return int(raw) if raw.lstrip("-").isdigit() and int(raw) in cfg.allowed else None
+    return cfg.owner if platform in LOCAL_SURFACES else None
+
+
 def engine_text(text: str) -> str:
     return "/status" if (text or "").strip() == STATUS_ALIAS else (text or "")
 
@@ -135,6 +163,8 @@ class CommutePlugin:
         self._lock = None
         self._tasks: list[asyncio.Task] = []
         self.disabled: str | None = None
+        self.loop: asyncio.AbstractEventLoop | None = None  # 게이트웨이 이벤트 루프(엔진이 도는 곳)
+        self._loop_thread: int | None = None
 
     # ------------------------------------------------------------------ 조립
     def _ensure_engine(self) -> bool:
@@ -193,6 +223,7 @@ class CommutePlugin:
                  "있음" if self.cfg.realtime_key else "없음")
 
     async def on_text(self, update, context=None) -> None:
+        self._capture_loop()
         self._start_loops()
         msg = update.effective_message
         try:
@@ -202,6 +233,7 @@ class CommutePlugin:
             await self._dev_safe("on_text", f"문장 처리 예외: {type(e).__name__}: {e}")
 
     async def on_callback(self, update, context=None) -> None:
+        self._capture_loop()
         self._start_loops()
         q = update.callback_query
         toast = None
@@ -215,6 +247,58 @@ class CommutePlugin:
         except Exception:
             log.debug("콜백 응답 실패", exc_info=True)
 
+    # ------------------------------------------------------------------ 다른 스레드에서 엔진 부르기
+    def _capture_loop(self) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self.loop, self._loop_thread = loop, threading.get_ident()
+
+    def call(self, make: Callable[[], Awaitable[T]], timeout: float = 20.0) -> T:
+        """도구·훅 스레드에서 엔진 코루틴을 게이트웨이 루프에 넘겨 실행하고 결과를 기다린다.
+        루프 스레드 안에서 부르면 자기 자신을 기다리다 멈추므로 바로 거절한다."""
+        loop = self.loop
+        if loop is None or self.engine is None or loop.is_closed():
+            raise RuntimeError("출근 메이트 엔진이 이 프로세스에서 돌고 있지 않아요(게이트웨이에서만 돌아요)")
+        if threading.get_ident() == self._loop_thread:
+            raise RuntimeError("게이트웨이 루프 스레드에서는 기다릴 수 없어요")
+        fut = asyncio.run_coroutine_threadsafe(make(), loop)
+        try:
+            return fut.result(timeout)
+        except TimeoutError:
+            fut.cancel()
+            raise
+
+    def change_for_tool(self, chat: int, args: dict) -> dict:
+        """commute_change 도구의 엔진 호출. 결과를 LLM이 읽을 dict로 바꾼다."""
+        from commute_mate.clock import hhmm
+
+        r = self.call(lambda: self.engine.change(chat, args.get("action"), args.get("train"), args.get("time")))
+        return {
+            "ok": r.ok,
+            "result": r.text,
+            "choices": [
+                {"key": c.key, "time": hhmm(c.board_at), "train_no": c.train_no, "status": c.status, "delay_min": round(c.delay / 60)}
+                for c in r.choices
+            ],
+        }
+
+    def pre_llm_call(self, platform: str = "", sender_id: str = "", **_) -> dict | None:
+        """Hermes 훅. 출근 중인 허용 사용자의 메시지에 지금 상황을 붙인다. 실패하면 아무것도 붙이지 않는다."""
+        if (platform or "").strip().lower() != "telegram":
+            return None
+        raw = str(sender_id or "").strip()
+        if not raw.lstrip("-").isdigit() or int(raw) not in self.cfg.allowed:
+            return None
+        chat = int(raw)
+        try:
+            text = self.call(lambda: self.engine.status_context(chat), timeout=5)
+        except Exception:
+            log.debug("지금 상황 첨부 실패", exc_info=True)
+            return None
+        return {"context": text} if text else None
+
     # ------------------------------------------------------------------ 루프
     def _start_loops(self) -> None:
         if self._tasks:
@@ -224,6 +308,7 @@ class CommutePlugin:
         except RuntimeError:  # 이벤트 루프 밖에서 불렸으면 첫 업데이트(on_text/on_callback)에서 시작
             log.warning("이벤트 루프가 없어 주기 작업 시작을 첫 메시지까지 미뤄요")
             return
+        self._capture_loop()
         self._tasks.append(loop.create_task(self._run(), name="commute_mate"))
 
     async def _run(self) -> None:
@@ -273,20 +358,20 @@ def register(ctx) -> None:
         return
     _PLUGIN = CommutePlugin(cfg)
     ctx.register_platform_handler("telegram", _PLUGIN.factory)
-    register_tools(ctx, cfg)
+    register_tools(ctx, cfg, _PLUGIN)
+    ctx.register_hook("pre_llm_call", _PLUGIN.pre_llm_call)
 
 
 TOOLSET = "commute"
 
 
-def register_tools(ctx, cfg: PluginConfig) -> list[str]:
-    """LLM 조회 도구 3개(읽기 전용). LLM에는 Hermes 허용 사용자(소유자)만 닿으므로 소유자의 기록만 조회한다."""
+def register_tools(ctx, cfg: PluginConfig, plugin: CommutePlugin | None = None) -> list[str]:
+    """LLM 도구. 조회 3개 + plugin이 있으면 정정(commute_change). 부른 사람(caller_chat)의 출근만 다룬다."""
     from commute_mate.tools import SCHEMAS, CommuteTools
 
-    owner = cfg.owner
-    if owner is None:
+    if cfg.owner is None:
         return []
-    tools = CommuteTools(cfg.db_path, owner)
+    tools = CommuteTools(cfg.db_path, lambda: caller_chat(cfg), change=plugin.change_for_tool if plugin else None)
     names = []
     for name, handler in tools.handlers().items():
         spec = SCHEMAS[name]
