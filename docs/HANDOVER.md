@@ -1,10 +1,10 @@
-# 인계 메모 (2026-12-09 18:30)
+# 인계 메모 (2026-12-09 18:30, 23:55 운영 상태 고침)
 
 다음 작업을 이어받는 사람(또는 새 Claude 세션)이 먼저 읽는 문서다. 이 레포는 공개 레포라 **비밀 값과 개인 식별 정보는 적지 않는다.** 값이 어느 파일에 있는지만 적는다.
 
 ## 한 줄 상태
 
-코드는 main에 머지·푸시했다. **지금 운영 봇을 받는 서버가 없다.** 오늘 밤 [Windows 세팅](windows-server.md)을 끝내야 12/10(목) 08:15 출근 알림이 온다. 끝내지 못하면 같은 문서의 K단계(이 맥으로 밤새 돌리기)를 따른다.
+코드는 main에 머지·푸시했다. **운영 서버는 당분간 그 맥(MacBook Air)이다.** 12/9 23:51에 그 맥 게이트웨이를 새 코드(`4067153`)로 재시작했다. Windows 전환은 보류한다([windows-server.md](windows-server.md)는 나중에 쓸 때를 위해 남긴다).
 
 ## 어디까지 했나
 
@@ -14,15 +14,16 @@
   - 계획: [plans/2026-12-09-train-correction.md](superpowers/plans/2026-12-09-train-correction.md)
   - 결정 기록: [PLAN.md](../PLAN.md) v2.5, Decision Audit Trail #77~#82
 - **검증**: 자동 테스트 301개 통과(전에는 240개). 새 검토자의 브랜치 전체 리뷰에서 나온 문제 6건을 고쳤다. 12/9 17:46~17:54에 이 맥 Hermes와 운영 봇으로 실제 대화 시험을 통과했다.
-- **Windows 세팅**: A단계(이 맥 준비)까지 끝냈다. B단계(WSL 설치)부터 하면 된다.
+- **Windows 세팅**: A단계(이 맥 준비)까지 하고 보류했다. 다시 하면 B단계(WSL 설치)부터 한다.
+- **12/9 23:51 그 맥 재시작**: 테스트 301개 통과, 플러그인 재설치·검증 통과, 로그에 `출근 메이트 연결`과 `Connected to Telegram (polling mode)`가 찍혔다. 출근 경로는 그 맥 DB에 그대로 있다(평일 08:30, 알림 08:15).
 
 ## 운영 상태 (가장 중요)
 
 | 곳 | 상태 | 주의 |
 |---|---|---|
-| 그 맥 (어제까지 서버) | 게이트웨이가 봇을 받고 있지 않다. 12/9 17:46 시험 때 충돌 0건 | launchd 서비스는 남아 있어 깨어나면 다시 받을 수 있다. Windows 세팅 I단계(토큰 교체)로 막는다 |
-| 이 맥 (개발용) | 게이트웨이 꺼짐. `~/.hermes/.env`에 운영 봇 토큰이 있다 | Windows 게이트웨이가 켜진 뒤에는 이 맥에서 `hermes gateway run`을 하지 않는다 |
-| Windows WSL2 (새 서버) | 세팅 전 | [windows-server.md](windows-server.md) B단계부터 |
+| 그 맥 (MacBook Air, **운영 서버**) | launchd 게이트웨이가 운영 봇을 받는다. 12/9 23:51 새 코드로 재시작 | 뚜껑을 열고 충전기에 꽂아 둔다(닫으면 잠든다). 레포는 그 맥의 `~/orca/projects/commute-mate`, DB는 그 안의 `data/commute.db` |
+| 이 맥 (개발용) | 게이트웨이 꺼짐. `~/.hermes/.env`에 운영 봇 토큰이 있다 | 이 맥에서 `hermes gateway run`이나 단독 봇을 켜지 않는다(같은 봇을 두 곳이 받게 된다) |
+| Windows WSL2 | 보류 (A단계까지만) | 다시 하면 [windows-server.md](windows-server.md) B단계부터. 전환하는 날 그 맥 게이트웨이를 끈다 |
 
 ## 넘길 값 (비밀 아님)
 
@@ -75,9 +76,9 @@ Windows로는 [windows-server.md](windows-server.md) E단계 명령으로 SSH를
 
 ## 남은 일 (순서대로)
 
-1. **오늘 밤**: [windows-server.md](windows-server.md) B~J. 못 끝내면 K
+1. ~~오늘 밤 Windows 세팅~~ → 보류. 운영은 그 맥. 그 맥은 뚜껑 닫힘 잠자기 방지(`disablesleep`)가 꺼져 있고 macOS 자동 업데이트 설치가 켜져 있다. 필요하면 설정한다(PLAN §11 맥 설정 체크리스트)
 2. **다음 출근**: 실제 역에서 "🤔 어느 열차 타셨어요?" 질문과 버튼을 확인한다. 집에서 한 시험에서는 탈 만한 열차가 하나뿐이라 나오지 않았다
-3. **그 맥에 갔을 때**: `hermes gateway stop`, `hermes gateway uninstall`을 하고, 12/9 아침 기록(`data/commute.db`)을 확인한다
+3. 12/9 아침 기록 확인: 그 맥 `data/commute.db`의 `sessions`·`outbox`·`events`·`observations`. (그 맥 게이트웨이 해제는 Windows로 옮길 때만 한다)
 4. 친구 chat_id: 친구가 `/start`를 보내면 개발자 chat에 온다 → `ALLOWED_CHAT_IDS`에 넣는다. Hermes 허용 사용자에는 넣지 않는다
 5. 12/11(금) 주간 요약과 보고
 6. 미룬 작은 문제 (최종 리뷰)
@@ -93,5 +94,5 @@ Windows로는 [windows-server.md](windows-server.md) E단계 명령으로 SSH를
 
 ## Claude와 이어서 하는 법
 
-- Windows C단계에서 이 맥 → WSL SSH 접속이 되면 "SSH 됨, 사용자 이름 ○○"라고 알린다. 이 맥의 Claude가 E·F단계와 확인을 SSH로 이어서 한다. D단계(ChatGPT 로그인)는 직접 한다.
+- (Windows 전환을 다시 할 때) C단계에서 이 맥 → WSL SSH 접속이 되면 "SSH 됨, 사용자 이름 ○○"라고 알린다. 이 맥의 Claude가 E·F단계와 확인을 SSH로 이어서 한다. D단계(ChatGPT 로그인)는 직접 한다.
 - 새 세션에서 시작하면 이 문서, [windows-server.md](windows-server.md), [TODOS.md](../TODOS.md)를 먼저 읽게 한다.

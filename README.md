@@ -46,7 +46,7 @@
 **아직 안 되는 것 / 확인 전**
 
 - 12/9 아침 첫 실사용: 지연된 이전 열차를 탔는데 다음 열차로 보고 고칠 수 없었음 → 위 "출근 중 정정"으로 고침. 운영 기록(DB) 확인은 아직
-- 호스트를 Windows WSL2로 옮기는 중 ([docs/windows-server.md](docs/windows-server.md))
+- 호스트는 당분간 사용자의 맥. Windows WSL2 전환은 보류 ([docs/windows-server.md](docs/windows-server.md))
 - 출근 피크 시간대의 실시간 데이터 특성 (지연, 갱신 간격)
 - 오늘만 다른 역에서 내리기, 한 문장 자연어 등록 ("평일 8시쯤 ○○에서 타서 ○○에서 내려")
 - Hermes가 스스로 깨어나 판단하기 (지금은 사용자가 말을 걸 때만)
@@ -99,7 +99,7 @@ tests/               pytest (실제 API 응답 샘플은 tests/fixtures)
 
 ## 실행 (Hermes 플러그인)
 
-항상 켜 두는 서버에서 Hermes 게이트웨이가 텔레그램을 받고, 출근 메이트는 그 안에서 돕니다. 지금 서버는 집 Windows 데스크탑의 WSL2입니다([docs/windows-server.md](docs/windows-server.md)). 아래는 맥 기준이고, WSL2도 명령은 같습니다(서비스는 systemd). 설정과 데이터는 모두 이 레포 안(`.env`, `data/`)에 있습니다.
+항상 켜 두는 서버에서 Hermes 게이트웨이가 텔레그램을 받고, 출근 메이트는 그 안에서 돕니다. 지금 서버는 사용자의 맥(launchd)입니다. Windows WSL2로 옮기는 문서는 [docs/windows-server.md](docs/windows-server.md)에 있습니다(보류). 아래는 맥 기준이고, WSL2도 명령은 같습니다(서비스는 systemd). 설정과 데이터는 모두 이 레포 안(`.env`, `data/`)에 있습니다.
 
 ### 1. 설정
 
