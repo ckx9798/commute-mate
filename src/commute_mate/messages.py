@@ -187,6 +187,7 @@ NOTHING_TO_UNDO = "되돌릴 것이 없어요."
 UNDONE = "↩️ 되돌렸어요."
 UNBOARDED = "✅ 아직 안 타신 걸로 바꿨어요. 탈 열차를 다시 안내할게요."
 TRAIN_GONE = "그 열차는 이미 떠났어요. 타셨다면 그 열차를 탔다고 알려 주세요."
+TOO_LATE = "그 열차는 지금 뛰어도 못 타요. 다른 열차를 골라 주세요."
 TRAIN_INFO_PENDING = "열차 정보를 아직 못 받았어요"
 UNKNOWN_ACTION = "할 수 없는 동작이에요."
 

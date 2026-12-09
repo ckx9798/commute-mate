@@ -299,3 +299,31 @@ def test_change_for_tool_maps_result(loop_thread):
     out = plugin.change_for_tool(USER, {"action": "boarded", "train": "07:00"})
     assert out == {"ok": False, "result": M.WHICH_TRAIN,
                    "choices": [{"key": "2102@29310", "time": "08:08", "train_no": "2102", "status": "departed", "delay_min": 3}]}
+
+
+class SlowEngine(SpyEngine):
+    def __init__(self):
+        super().__init__()
+        self.done = False
+
+    async def change(self, chat, action, train=None, time=None):
+        import asyncio
+
+        from commute_mate.engine import ChangeResult
+
+        await asyncio.sleep(0.3)
+        self.done = True
+        return ChangeResult(True, "✅")
+
+
+def test_change_for_tool_timeout_does_not_cancel(loop_thread):
+    # M1→Important: 시간 초과 때 진행 중인 정정을 취소하지 않고, LLM에게 다시 부르지 말라고 알린다
+    import time
+
+    eng = SlowEngine()
+    plugin = _plugin_on(loop_thread, eng)
+    plugin.change_timeout = 0.05
+    out = plugin.change_for_tool(USER, {"action": "boarded", "train": "prev"})
+    assert out["ok"] is False and out.get("pending") is True and "다시" in out["error"]
+    time.sleep(0.5)
+    assert eng.done  # 취소되지 않고 끝까지 처리됐다

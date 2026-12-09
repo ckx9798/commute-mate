@@ -209,3 +209,106 @@ async def test_status_context_only_while_commuting(env):
     await eng.on_text(USER, "탔어요")
     text = await eng.status_context(USER)
     assert "탄 열차: 08:12 (2103호) → 신림 08:19 도착 예정" in text and "주변 열차:" in text
+
+
+# ---- 최종 리뷰 수정 ----
+
+async def test_undo_after_auto_board_is_refused(env):
+    # C1: 목표를 2105로 바꾼 뒤 2105가 자동 탑승됨 → 되돌리기가 자동 탑승까지 되감아 2104로 가면 안 된다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await eng.tick()
+    assert (await eng.change(USER, "target", "next")).ok
+    undo_btn = [d for row in msgr.sent[-1].buttons for _, d in row if d.endswith(":undo")][0]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 22))
+    assert session(store).state in (State.RIDING, State.ALIGHTING) and session(store).train_key.startswith("2105@")
+    r = await eng.change(USER, "undo")
+    assert r.ok is False and r.text == M.NOTHING_TO_UNDO
+    assert await eng.on_callback(USER, undo_btn) == M.NOTHING_TO_UNDO
+    assert session(store).train_key.startswith("2105@")
+
+
+async def test_undo_depart_time_after_go_is_refused(env):
+    # C1(P2): 출발 시각을 바꾼 뒤 [나가요] → 되돌리기로 PINGED에 돌아가면 안 된다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    assert (await eng.change(USER, "depart_time", time="08:05")).ok
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    r = await eng.change(USER, "undo")
+    assert r.ok is False and session(store).state is State.DEPARTING
+
+
+async def test_not_boarded_without_go_counts_from_now(env):
+    # I1: [나가요] 없이 탄 뒤 "아직 안 탔어" → 그 시각부터 걸음을 센다(목표가 끝없이 밀리지 않는다)
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 12))
+    await eng.on_text(USER, "탔어요")
+    assert session(store).left_home_at is None
+    assert (await eng.change(USER, "not_boarded")).ok
+    s = session(store)
+    assert s.state is State.DEPARTING and s.left_home_at == 8 * 3600 + 12 * 60
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 30))
+    assert session(store).state is not State.DEPARTING
+
+
+async def test_late_correction_still_sends_get_off_alert(env):
+    # I2: 하차 2차 시각들이 지난 뒤 앞 열차로 고쳐도 "내릴 준비" 알림은 마감 안에서 한 번 간다
+    eng, store, msgr, clock, pos = env
+    await riding_2103(env)
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 14, 10))
+    before = sum("내릴 준비" in t for t in msgr.texts(USER))
+    assert (await eng.change(USER, "boarded", "08:08")).ok  # 2102: 신림 08:15:30 도착 예정
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 16, 30))
+    assert sum("내릴 준비" in t for t in msgr.texts(USER)) > before
+
+
+async def test_target_earlier_train_during_transfer_sticks(env):
+    # I3: 환승 중 앞 열차(4001)로 목표를 바꾸면 엔진이 다시 4002로 돌리지 않는다
+    from tests.test_engine import ROUTE_X
+
+    eng, store, msgr, clock, pos = env
+    store.save_route(USER, ROUTE_X)
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 24, 45))  # 4001은 08:25 도착이라 아직 승강장에 없다
+    assert session(store).state is State.TRANSFERRING and session(store).target_key.startswith("4002@")
+    assert (await eng.change(USER, "target", "prev")).ok
+    await eng.tick()
+    assert session(store).target_key.startswith("4001@")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 27))
+    assert session(store).train_key.startswith("4001@")
+
+
+async def test_late_transfer_after_restart_still_boards_departed_second_leg_train(env):
+    # M5→Important: 봇이 환승 시각에 꺼져 있다 살아나도, 이미 떠난 2구간 열차(실제로 탄 열차)를 건너뛰지 않는다
+    from tests.test_engine import ROUTE_X
+
+    eng, store, msgr, clock, pos = env
+    store.save_route(USER, ROUTE_X)
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 22))
+    clock.set(kst(2026, 12, 9, 8, 32))  # 08:22~08:32 꺼짐. 4002는 08:30:30에 떠남
+    await eng.tick()
+    await eng.tick()
+    s = session(store)
+    assert s.leg == 1 and s.train_key and s.train_key.startswith("4002@")
+
+
+async def test_target_too_late_is_refused(env):
+    # I3(1구간): 지금 뛰어도 못 타는 열차로 목표를 바꾸면 성공이라 하고 엔진이 조용히 되돌리지 않게, 처음부터 거절한다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await eng.tick()
+    clock.set(kst(2026, 12, 9, 8, 11, 50))
+    r = await eng.change(USER, "target", "08:12")
+    assert r.ok is False and r.text == M.TOO_LATE
+    assert session(store).target_key.startswith("2104@")

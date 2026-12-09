@@ -163,6 +163,7 @@ class CommutePlugin:
         self._lock = None
         self._tasks: list[asyncio.Task] = []
         self.disabled: str | None = None
+        self.change_timeout = 20.0
         self.loop: asyncio.AbstractEventLoop | None = None  # 게이트웨이 이벤트 루프(엔진이 도는 곳)
         self._loop_thread: int | None = None
 
@@ -263,18 +264,17 @@ class CommutePlugin:
             raise RuntimeError("출근 메이트 엔진이 이 프로세스에서 돌고 있지 않아요(게이트웨이에서만 돌아요)")
         if threading.get_ident() == self._loop_thread:
             raise RuntimeError("게이트웨이 루프 스레드에서는 기다릴 수 없어요")
-        fut = asyncio.run_coroutine_threadsafe(make(), loop)
-        try:
-            return fut.result(timeout)
-        except TimeoutError:
-            fut.cancel()
-            raise
+        # 시간 초과여도 취소하지 않는다: 정정은 저장·발송 중간에 끊기면 반쯤 적용되고, 상대값("prev")을 다시 부르면 두 칸 움직인다
+        return asyncio.run_coroutine_threadsafe(make(), loop).result(timeout)
 
     def change_for_tool(self, chat: int, args: dict) -> dict:
         """commute_change 도구의 엔진 호출. 결과를 LLM이 읽을 dict로 바꾼다."""
         from commute_mate.clock import hhmm
 
-        r = self.call(lambda: self.engine.change(chat, args.get("action"), args.get("train"), args.get("time")))
+        try:
+            r = self.call(lambda: self.engine.change(chat, args.get("action"), args.get("train"), args.get("time")), timeout=self.change_timeout)
+        except TimeoutError:
+            return {"ok": False, "pending": True, "error": "아직 처리 중이에요. 다시 부르지 말고, 봇이 보내는 결과 메시지를 확인하라고 안내하세요."}
         return {
             "ok": r.ok,
             "result": r.text,

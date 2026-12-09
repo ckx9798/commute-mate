@@ -218,7 +218,7 @@ class CommuteTools:
             try:
                 out = self.change(chat, args)
             except Exception as e:  # 엔진이 이 프로세스에 없음, 시간 초과 등
-                out = {"ok": False, "error": f"출근 메이트에 닿지 못했어요: {e or type(e).__name__}"}
+                out = {"ok": False, "error": f"출근 메이트에 닿지 못했어요: {str(e) or type(e).__name__}"}
         return json.dumps(out, ensure_ascii=False)
 
     def handlers(self) -> dict:

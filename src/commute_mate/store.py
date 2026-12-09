@@ -155,6 +155,16 @@ class Store:
             (sid, version, kind, seq, _utc()),
         )
 
+    def copy_done(self, sid: int, from_version: int, to_version: int) -> None:
+        """되돌리기용. 돌아간 상태에서 이미 보냈거나 만료된 알림을 새 버전에서도 끝난 것으로 둔다(다시 보내지 않게).
+        기록 조회(보낸 알림 목록)에 두 번 나오지 않도록 'expired'로 넣는다."""
+        self.db.execute(
+            "INSERT OR IGNORE INTO outbox (session_id, version, kind, seq, status, claimed_at) "
+            "SELECT session_id, ?, kind, seq, 'expired', ? FROM outbox "
+            "WHERE session_id=? AND version=? AND status IN ('claimed','sent','expired')",
+            (to_version, _utc(), sid, from_version),
+        )
+
     def status(self, sid: int, version: int, kind: str, seq: int) -> str | None:
         r = self.db.execute("SELECT status FROM outbox WHERE session_id=? AND version=? AND kind=? AND seq=?", (sid, version, kind, seq)).fetchone()
         return r[0] if r else None

@@ -147,3 +147,20 @@ def test_restore_leaves_cancelled_and_bumps_version():
     back = restore(cancelled, snap)
     assert back.state is State.RIDING and back.version == 2 and back.undo is None
     assert back.id == cancelled.id and back.train_key == "2103@1"
+
+
+def test_engine_transitions_clear_undo_but_alert_steps_keep_it():
+    # 되돌리기는 직전 정정 하나만. 엔진이 단계를 넘기면(탑승·환승·도착 등) 그 정정은 되돌릴 수 없다
+    out, _ = apply(s(State.DEPARTING, undo="x", target_key="T"), Ev.AUTO_BOARD, now=9, train_key="T")
+    assert out.undo is None
+    out, _ = apply(s(State.RIDING, undo="x", train_key="T"), Ev.ALIGHT_PHASE, now=9)
+    assert out.undo == "x"
+    out, _ = apply(s(State.ALIGHTING, undo="x", train_key="T"), Ev.ACK, now=9)
+    assert out.undo == "x"
+
+
+def test_unboard_remembers_train_and_starts_walk_clock():
+    out, _ = apply(s(State.RIDING, leg=0, train_key="2103@1"), Ev.UNBOARD, now=500)
+    assert out.unboarded_key == "2103@1" and out.left_home_at == 500
+    out, _ = apply(s(State.RIDING, leg=0, train_key="2103@1", left_home_at=100), Ev.UNBOARD, now=500)
+    assert out.left_home_at == 100

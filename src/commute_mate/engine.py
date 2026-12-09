@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
@@ -24,7 +25,7 @@ import holidays
 from commute_mate import messages as M
 from commute_mate.clock import Clock, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
-from commute_mate.domain.departure import SEVERITY, TOLERANCE_S, Judgment, TrainETA, plan_departure
+from commute_mate.domain.departure import SEVERITY, TOLERANCE_S, Judgment, TrainETA, judge, plan_departure
 from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, remaining_stations
 from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
 from commute_mate.domain.stations import LOOP_LINES, Station
@@ -52,6 +53,7 @@ CHOICE_MAX = 4
 VERSIONED_ACTIONS = ("unboard", "undo", "other", "next", "ack")
 TAP_LOOKBACK_S = 180  # [탔어요]를 누르기 이만큼 전까지 떠난 열차는 탔을 법한 열차로 본다
 TIME_MATCH_S = 120  # "08:41"처럼 시각으로 가리킨 열차를 찾을 때 허용 오차
+USER_TARGET = "user"  # 환승 중 사용자가 정정으로 고른 목표(target_judgment). 엔진이 다시 고르지 않는다
 CHANGE_ACTIONS = ("boarded", "target", "not_boarded", "depart_time", "stop", "skip", "undo")
 _KR = holidays.country_holidays("KR")
 
@@ -499,11 +501,12 @@ class Engine:
             await self._send(s, send.kind, send.seq, M.cd_alert(send.seq, target.board_expected), None, resend_unknown=True)
 
     def _done(self, s: Session, slots: list[AlertSlot]) -> set[tuple[str, int]]:
-        """보냈거나 만료된 슬롯. 정정·되돌리기(quiet_before) 전 시각의 슬롯은 보내지 않고 만료로 돌린다."""
+        """보냈거나 만료된 슬롯. 정정·되돌리기(quiet_before) 전 시각의 슬롯은 보내지 않고 만료로 돌린다.
+        단 하차 2차("내릴 준비")는 빼지 않는다: 늦게 고쳐도 마감 안이면 한 번은 간다(_board가 늦은 탑승에 1차만 건너뛰는 것과 같다)."""
         done = self.store.done_set(s.id, s.version)
         if s.quiet_before is not None:
             for sl in slots:
-                if sl.at < s.quiet_before and sl.id not in done:
+                if sl.at < s.quiet_before and sl.kind != "alight2" and sl.id not in done:
                     self.store.expire(s.id, s.version, sl.kind, sl.seq)
                     done.add(sl.id)
         return done
@@ -540,11 +543,11 @@ class Engine:
         return s2
 
     # ------------------------------------------------------------------ 환승
-    def _leg2_pick(self, ctx: Ctx, ready: int, now: int, skip_departed: bool = False) -> Candidate | None:
-        """환승 승강장에 닿는 시각(ready) 뒤에 떠나는 첫 열차. skip_departed면 이미 떠난 열차는 건너뛴다
-        ([아직 안 탔어요]로 환승 안내에 돌아왔을 때 떠난 열차를 다시 목표로 잡아 곧바로 자동 탑승하지 않게)."""
+    def _leg2_pick(self, ctx: Ctx, ready: int, now: int, skip: str | None = None) -> Candidate | None:
+        """환승 승강장에 닿는 시각(ready) 뒤에 떠나는 첫 열차. skip(사용자가 [아직 안 탔어요]로 푼 열차)이 이미 떠났으면 건너뛴다.
+        다른 떠난 열차는 건너뛰지 않는다: 봇이 환승 무렵 꺼졌다 살아나면 그 열차가 실제로 탄 열차다."""
         return next(
-            (c for c in ctx.cands if self._dep_exp(ctx, c, now) >= ready and not (skip_departed and self._departed(ctx, c, now))),
+            (c for c in ctx.cands if self._dep_exp(ctx, c, now) >= ready and not (c.key == skip and self._departed(ctx, c, now))),
             None,
         )
 
@@ -561,9 +564,11 @@ class Engine:
         if held and self._departed(ctx, held, now):
             await self._board(s, ctx, held, now, "auto")
             return
-        pick = self._leg2_pick(ctx, (s.xfer_at if s.xfer_at is not None else now) + lr["transfer_s"], now, skip_departed=True)
-        # 사용자가 고른 더 늦은 열차, 또는 이미 승강장에 들어온 목표는 유지한다
-        keep = held is not None and (pick is None or held.board_dep >= pick.board_dep or now >= self._board_exp(ctx, held, now))
+        pick = self._leg2_pick(ctx, (s.xfer_at if s.xfer_at is not None else now) + lr["transfer_s"], now, skip=s.unboarded_key)
+        # 사용자가 고른 열차(정정: target_judgment "user"), 더 늦은 열차, 이미 승강장에 들어온 목표는 유지한다
+        keep = held is not None and (
+            s.target_judgment == USER_TARGET or pick is None or held.board_dep >= pick.board_dep or now >= self._board_exp(ctx, held, now)
+        )
         target = held if keep else pick
         if target is None:
             await self._send(s, "notrain", 1, M.NO_TRAIN, M.countdown_buttons(s.id, s.version))
@@ -754,6 +759,7 @@ class Engine:
                 return ChangeResult(False, M.NOTHING_TO_UNDO)
             s2 = replace(restore(s, s.undo), quiet_before=now)
             self.store.save_session(s2)
+            self.store.copy_done(s2.id, json.loads(s.undo)["version"], s2.version)  # 돌아간 상태에서 이미 보낸 알림은 다시 보내지 않는다
             self.store.log_event(s2.id, "change", {"action": "undo"})
             await self._say(chat, M.UNDONE)
             if s2.state in LIVE:
@@ -776,7 +782,15 @@ class Engine:
                 return ChangeResult(False, M.cant_change(s.state.value))
             if self._departed(ctx, c, now):
                 return ChangeResult(False, M.TRAIN_GONE, tuple(self._choices(ctx, now)))
+            if s.state is State.DEPARTING:
+                # 뛰어도 못 타는 열차는 plan_departure가 곧바로 다른 열차로 바꾼다. 성공이라 답하지 않게 미리 거절한다
+                lh, route = s.left_home_at or now, ctx.route
+                eta = TrainETA(c.key, c.train_no, board_at, self._delay(ctx, c, now)[1])
+                if judge(now, lh, route["walk_s"], route["run_s"], self.cfg.margin_s, eta) is Judgment.MISS:
+                    return ChangeResult(False, M.TOO_LATE, tuple(self._choices(ctx, now)))
             s2, _ = apply(s, Ev.RETARGET, now, train_key=c.key)
+            if s.state is State.TRANSFERRING:
+                s2 = replace(s2, target_judgment=USER_TARGET)
             return await self._commit(s, s2, sd, now, action, M.changed_target(board_at), train=c.key)
         if s.state in RIDE and c.key == s.train_key:
             text = M.same_train(board_at)
