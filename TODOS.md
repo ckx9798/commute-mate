@@ -13,13 +13,16 @@
 - [ ] 시험을 통과하면 푸시·main 머지(그때 승인)
 - [ ] 이 맥 게이트웨이 멈추기(이 맥은 개발용)
 
-### 2. Windows 전환 (오늘 밤, [docs/windows-server.md](docs/windows-server.md))
+### 2. Windows 전환 (오늘 밤, 실행 문서 [docs/windows-server.md](docs/windows-server.md))
 
-- [ ] WSL2 Ubuntu + systemd → Hermes 설치 → OpenAI 로그인 → 레포·플러그인 → 게이트웨이 서비스
-- [ ] 작업 스케줄러(시작할 때, 로그온 여부와 관계없이 `wsl.exe ... sleep infinity`), 잠자기 끄기, 업데이트 사용 시간, BIOS 정전 뒤 켜기
-- [ ] Tailscale + SSH로 이 맥에서 들어가지는지 확인
-- [ ] `/start` 경로 등록 → `/cmreset`으로 시험
-- [ ] 통과하면 @BotFather `/revoke`로 운영 봇 토큰을 새로 받아 Windows에만 넣는다. 오늘 밤 끝내지 못하면 토큰을 바꾸지 않는다(12/10 아침은 그 맥이 맡음)
+운영 봇을 받는 곳이 없어 테스트 봇 없이 운영 봇 토큰으로 바로 설치하고, 토큰 교체는 맨 끝에 한다.
+
+- [ ] A 이 맥 Tailscale·SSH 키 → B WSL2·systemd → C Tailscale·SSH 접속 확인(되면 Claude에게 알림)
+- [ ] D Hermes 설치·ChatGPT 로그인 → E 레포·비밀 값·플러그인 → F 게이트웨이 서비스
+- [ ] G `/start` 경로 등록(월곡 → 공덕 → 여의도, 08:30, 평일)
+- [ ] H 작업 스케줄러·절전·업데이트 사용 시간 → 로그인 없이 재부팅 시험
+- [ ] I @BotFather `/revoke` → 새 토큰을 Windows에만
+- [ ] 못 끝내면 K: 이 맥에서 `caffeinate -is ~/.local/bin/hermes gateway run` (Windows 게이트웨이가 꺼져 있을 때만)
 
 ### 3. 그 맥 정리 (다음에 그 맥에 갔을 때)
 
