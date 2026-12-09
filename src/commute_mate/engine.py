@@ -25,8 +25,8 @@ from commute_mate import messages as M
 from commute_mate.clock import Clock, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import SEVERITY, TOLERANCE_S, Judgment, TrainETA, plan_departure
-from commute_mate.domain.ride import alight_eta, alight_slots, countdown_slots, due, remaining_stations
-from commute_mate.domain.session import Ev, Session, State, apply
+from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, remaining_stations
+from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
 from commute_mate.domain.stations import LOOP_LINES, Station
 from commute_mate.domain.timetable import Candidate, TrainStop, candidates, stop_for, week_tag
 from commute_mate.messenger.base import Messenger, SendFailed, SendUnknown
@@ -45,6 +45,12 @@ OBS_STALE_S = 300  # 이 열차의 관측이 이만큼 없으면 실시간 근�
 ONBOARDING_IDLE_S = 30 * 60
 TRANSFER_GIVEUP_S = 30 * 60
 LIVE = (State.DEPARTING, State.RIDING, State.ALIGHTING, State.TRANSFERRING)
+PLATFORM_BEFORE_S = 60  # 예상 도착 이만큼 전부터 승강장 열차로 본다
+PLATFORM_AFTER_S = 90  # 예상 출발 이만큼 뒤까지 승강장 열차로 본다
+CHOICE_DEPARTED_S = 600  # [다른 열차 탔어요] 목록에 넣는 떠난 열차의 범위
+CHOICE_MAX = 4
+TIME_MATCH_S = 120  # "08:41"처럼 시각으로 가리킨 열차를 찾을 때 허용 오차
+CHANGE_ACTIONS = ("boarded", "target", "not_boarded", "depart_time", "stop", "skip", "undo")
 _KR = holidays.country_holidays("KR")
 
 
@@ -82,6 +88,34 @@ class Ctx:
     pending: tuple[str, Judgment] | None = None
     last_text: str | None = None
     extra: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TrainChoice:
+    key: str  # Candidate.key "열차번호@승차역출발초"
+    train_no: str
+    board_at: int  # 승차역 예상 도착(운행일 초)
+    delay: int  # 초
+    status: str  # departed | platform | coming
+
+
+@dataclass(frozen=True)
+class ChangeResult:
+    ok: bool
+    text: str  # 사용자에게 보낸 확인 문구, 또는 실패 이유
+    choices: tuple[TrainChoice, ...] = ()  # 열차를 풀지 못했을 때 후보
+
+
+def _parse_hhmm(t: str) -> int | None:
+    h, sep, m = t.partition(":")
+    if not sep or not (h.isdigit() and m.isdigit()) or len(m) != 2 or not (0 <= int(h) < 30 and int(m) < 60):
+        return None
+    return int(h) * 3600 + int(m) * 60
+
+
+def _minute_gap(x: int, minute: int) -> int:
+    """x가 그 분(minute ~ minute+59초) 안이면 0, 밖이면 가장 가까운 끝까지의 거리."""
+    return 0 if minute <= x < minute + 60 else min(abs(x - minute), abs(x - (minute + 59)))
 
 
 class Engine:
@@ -417,11 +451,22 @@ class Engine:
             ctx.last_text = text
         s = replace(s, target_key=target.key, target_judgment=store_jd.value)
         self.store.save_session(s)
-        send, expire = due(now, countdown_slots(target.key, target.board_expected), self.store.done_set(s.id, s.version))
+        slots = countdown_slots(target.key, target.board_expected)
+        send, expire = due(now, slots, self._done(s, slots))
         for e in expire:
             self.store.expire(s.id, s.version, e.kind, e.seq)
         if send:
             await self._send(s, send.kind, send.seq, M.cd_alert(send.seq, target.board_expected), None, resend_unknown=True)
+
+    def _done(self, s: Session, slots: list[AlertSlot]) -> set[tuple[str, int]]:
+        """보냈거나 만료된 슬롯. 정정·되돌리기(quiet_before) 전 시각의 슬롯은 보내지 않고 만료로 돌린다."""
+        done = self.store.done_set(s.id, s.version)
+        if s.quiet_before is not None:
+            for sl in slots:
+                if sl.at < s.quiet_before and sl.id not in done:
+                    self.store.expire(s.id, s.version, sl.kind, sl.seq)
+                    done.add(sl.id)
+        return done
 
     async def _edit(self, s: Session, text: str, buttons) -> None:
         try:
@@ -524,7 +569,7 @@ class Engine:
             await self._send(s2, "end", 1, M.END)
             return
         skip = {"alight2"} if s.acked else set()
-        send, expire = due(now, slots, self.store.done_set(s.id, s.version), skip)
+        send, expire = due(now, slots, self._done(s, slots), skip)
         for e in expire:
             self.store.expire(s.id, s.version, e.kind, e.seq)
         if not send:
@@ -590,6 +635,142 @@ class Engine:
         earlier = next((c for c in reversed(reachable) if c.board_dep < pick.board_dep and self._departed(ctx, c, now)), None)
         await self._board(s, ctx, pick, now, "tap", earlier)
         return None
+
+    # ------------------------------------------------------------------ 정정 (버튼·Hermes 공통)
+    def _choices(self, ctx: Ctx, now: int) -> list[TrainChoice]:
+        """방금 떠난 열차(최대 2대) + 승강장 열차 + 다음에 올 열차 1대. 승차 시각 순, 최대 4대(오래된 것부터 뺀다)."""
+        gone, here, coming = [], [], None
+        for c in sorted(ctx.cands, key=lambda c: c.board_dep):
+            be, de = self._board_exp(ctx, c, now), self._dep_exp(ctx, c, now)
+            if be - PLATFORM_BEFORE_S <= now <= de + PLATFORM_AFTER_S:
+                here.append((c, "platform"))
+            elif be - PLATFORM_BEFORE_S > now:
+                coming = (c, "coming")
+                break
+            elif self._departed(ctx, c, now) and now - de <= CHOICE_DEPARTED_S:
+                gone.append((c, "departed"))
+        picked = (gone[-2:] + here + ([coming] if coming else []))[-CHOICE_MAX:]
+        return [TrainChoice(c.key, c.train_no, self._board_exp(ctx, c, now), self._delay(ctx, c, now)[0], st) for c, st in picked]
+
+    async def train_choices(self, chat: int) -> list[TrainChoice]:
+        sd, now = self._now()
+        s = self.store.get_session(chat, str(sd))
+        ctx = await self._ctx(chat, sd, self._session_leg(s) if s else 0)
+        return self._choices(ctx, now) if ctx else []
+
+    def _resolve(self, ctx: Ctx, s: Session, train: str | None, now: int) -> Candidate | None:
+        """후보 key, "prev"/"next"(지금 열차의 앞/뒤), "H:MM"(그 분에 오는 열차)를 후보 열차로 푼다."""
+        t = (train or "").strip()
+        if not t:
+            return None
+        if t in ctx.by_key:
+            return ctx.by_key[t]
+        cands = sorted(ctx.cands, key=lambda c: c.board_dep)
+        if t in ("prev", "next"):
+            cur = ctx.by_key.get((s.train_key if s.state in RIDE else s.target_key) or "")
+            if cur is None:
+                if t == "next":
+                    return next((c for c in cands if not self._departed(ctx, c, now)), None)
+                gone = [c for c in cands if self._departed(ctx, c, now)]
+                return gone[-1] if gone else None
+            j = cands.index(cur) + (-1 if t == "prev" else 1)
+            return cands[j] if 0 <= j < len(cands) else None
+        minute = _parse_hhmm(t)
+        if minute is None:
+            return None
+
+        def gap(c: Candidate) -> tuple[int, int]:
+            tt = c.board_arr if c.board_arr is not None else c.board_dep
+            return _minute_gap(self._board_exp(ctx, c, now), minute), _minute_gap(tt, minute)
+
+        best = min(cands, key=gap, default=None)
+        return best if best is not None and min(gap(best)) <= TIME_MATCH_S else None
+
+    async def change(self, chat: int, action: str, train: str | None = None, time: str | None = None) -> ChangeResult:
+        """탄 열차·목표 열차·아직 안 탔음·그만·쉼·되돌리기. 버튼과 Hermes 도구가 부른다. 정정 규칙은 여기 한 곳에 둔다."""
+        async with self._lock(chat):
+            return await self._change(chat, action, train, time)
+
+    async def _change(self, chat: int, action: str, train: str | None = None, time: str | None = None) -> ChangeResult:
+        """chat 잠금을 잡은 채로 부른다."""
+        if action not in CHANGE_ACTIONS:
+            return ChangeResult(False, M.UNKNOWN_ACTION)
+        if chat not in self.cfg.allowed or self.store.get_route(chat) is None:
+            return ChangeResult(False, M.NO_ROUTE)
+        sd, now = self._now()
+        s = self.store.get_session(chat, str(sd))
+        if action == "depart_time":
+            return ChangeResult(False, "아직 지원하지 않아요")
+        if action == "skip":
+            s = s or self.store.get_or_create_session(chat, str(sd))
+            s2, ok = apply(s, Ev.SKIP, now)
+            return await self._commit(s, s2, sd, now, action, M.SKIPPED) if ok else ChangeResult(False, M.cant_change(s.state.value))
+        if s is None:
+            return ChangeResult(False, M.NO_SESSION)
+        if s.state is State.DONE:
+            return ChangeResult(False, M.ALREADY_DONE)
+        if action == "undo":
+            if not s.undo:
+                return ChangeResult(False, M.NOTHING_TO_UNDO)
+            s2 = replace(restore(s, s.undo), quiet_before=now)
+            self.store.save_session(s2)
+            self.store.log_event(s2.id, "change", {"action": "undo"})
+            await self._say(chat, M.UNDONE)
+            if s2.state in LIVE:
+                await self._tick_session(s2, sd, now)
+            return ChangeResult(True, M.UNDONE)
+        if action in ("stop", "not_boarded"):
+            s2, ok = apply(s, Ev.CANCEL if action == "stop" else Ev.UNBOARD, now)
+            if not ok:
+                return ChangeResult(False, M.cant_change(s.state.value))
+            return await self._commit(s, s2, sd, now, action, M.CANCELLED if action == "stop" else M.UNBOARDED)
+        ctx = await self._ctx(chat, sd, self._session_leg(s))
+        if ctx is None:
+            return ChangeResult(False, M.TRAIN_INFO_PENDING)
+        c = self._resolve(ctx, s, train, now)
+        if c is None:
+            return ChangeResult(False, M.WHICH_TRAIN, tuple(self._choices(ctx, now)))
+        board_at = self._board_exp(ctx, c, now)
+        if action == "target":
+            if s.state not in (State.DEPARTING, State.TRANSFERRING):
+                return ChangeResult(False, M.cant_change(s.state.value))
+            if self._departed(ctx, c, now):
+                return ChangeResult(False, M.TRAIN_GONE, tuple(self._choices(ctx, now)))
+            s2, _ = apply(s, Ev.RETARGET, now, train_key=c.key)
+            return await self._commit(s, s2, sd, now, action, M.changed_target(board_at), train=c.key)
+        if s.state in RIDE and c.key == s.train_key:
+            text = M.same_train(board_at)
+            await self._say(chat, text)
+            return ChangeResult(True, text)
+        s2, ok = apply(s, Ev.NEXT_BOARDED if s.state in RIDE else Ev.BOARD, now, train_key=c.key)
+        if not ok:
+            return ChangeResult(False, M.cant_change(s.state.value))
+        s2 = replace(s2, earlier_key=None)
+        eta = alight_eta(c.alight_arr + self._delay(ctx, c, now)[0])
+        text = M.changed_train(board_at, ctx.names[ctx.path[-1]], eta)
+        return await self._commit(s, s2, sd, now, action, text, train=c.key, other=True)
+
+    async def _commit(
+        self, prev: Session, s2: Session, sd: date, now: int, action: str, text: str, train: str | None = None, other: bool = False,
+    ) -> ChangeResult:
+        """정정을 저장하고(직전 세션은 undo에) 확인 문구 하나를 [되돌리기]와 함께 보낸 뒤 한 번 틱을 돌린다."""
+        s2 = replace(s2, undo=snapshot(prev), quiet_before=now)
+        self.store.save_session(s2)
+        self.store.log_event(s2.id, "change", {"action": action, "train": train})
+        buttons = M.undo_buttons(s2.id, s2.version)
+        if other:
+            buttons = buttons + [[("다른 열차 탔어요", M.cb(s2.id, s2.version, "other"))]]
+        await self._say(s2.chat_id, text, buttons)
+        if s2.state in LIVE:
+            await self._tick_session(s2, sd, now)
+        return ChangeResult(True, text)
+
+    async def _say(self, chat: int, text: str, buttons=None) -> None:
+        """사용자가 요청한 일의 답. outbox를 쓰지 않는다."""
+        try:
+            await self.msgr.send(chat, text, buttons)
+        except (SendFailed, SendUnknown):
+            log.warning("reply failed", extra={"chat": chat})
 
     # ------------------------------------------------------------------ 사용자 입력
     async def on_text(self, chat: int, text: str, sent_at: datetime | None = None) -> None:

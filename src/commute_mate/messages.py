@@ -5,6 +5,18 @@ from __future__ import annotations
 from commute_mate.clock import hhmm
 from commute_mate.domain.departure import Judgment
 
+STATE_KO = {
+    "pinged": "출근 알림을 보냈고 [나가요]를 기다리는 중",
+    "departing": "집을 나서 승차역으로 가는 중 (출발 카운트다운)",
+    "riding": "열차를 타고 가는 중",
+    "alighting": "곧 내릴 역 (하차 알림 중)",
+    "transferring": "환승역에서 갈아탈 열차를 기다리는 중",
+    "done": "도착해서 끝남",
+    "skipped": "오늘은 쉬는 날로 처리됨",
+    "expired": "응답이 없어 만료됨",
+    "cancelled": "취소됨",
+}
+
 END = "하차알림을 종료합니다."
 STALE = "지난 버튼이에요"
 NO_ROUTE = "먼저 경로를 등록해 주세요. /start 를 보내면 시작해요."
@@ -168,3 +180,35 @@ HELP = "출근할 때 [나가요]를 누르거나 '나가요'라고 보내 주�
 TEST_ALERT = ("🔔 테스트 알림이에요. 소리나 진동이 울렸나요?", [[("네", "t:yes"), ("아니요", "t:no")]])
 TEST_YES = "좋아요. 출근일 아침에 먼저 알려 드릴게요."
 TEST_NO = "텔레그램 설정 → 알림에서 이 대화의 알림을 켜 주세요. 휴대폰 설정에서도 텔레그램 알림이 허용돼 있어야 해요."
+
+
+# ---- 정정 (버튼·Hermes 공통) ----
+WHICH_TRAIN = "어느 열차인지 모르겠어요. 아래 열차 중에서 골라 주세요."
+NO_SESSION = "아직 오늘 출근을 시작하지 않았어요. [나가요]를 누르면 시작해요."
+ALREADY_DONE = "오늘 출근은 이미 끝났어요."
+NOTHING_TO_UNDO = "되돌릴 것이 없어요."
+UNDONE = "↩️ 되돌렸어요."
+UNBOARDED = "✅ 아직 안 타신 걸로 바꿨어요. 탈 열차를 다시 안내할게요."
+TRAIN_GONE = "그 열차는 이미 떠났어요. 타셨다면 그 열차를 탔다고 알려 주세요."
+TRAIN_INFO_PENDING = "열차 정보를 아직 못 받았어요"
+UNKNOWN_ACTION = "할 수 없는 동작이에요."
+
+
+def cant_change(state: str) -> str:
+    return f"지금은 바꿀 수 없어요 ({STATE_KO.get(state, state)})."
+
+
+def changed_train(board_time: int, alight: str, eta: int) -> str:
+    return f"✅ {hhmm(board_time)} 열차로 바꿨어요 · {alight} {hhmm(eta)} 도착 예정"
+
+
+def same_train(board_time: int) -> str:
+    return f"이미 {hhmm(board_time)} 열차로 돼 있어요."
+
+
+def changed_target(board_time: int) -> str:
+    return f"✅ {hhmm(board_time)} 열차를 타는 걸로 바꿨어요"
+
+
+def undo_buttons(sid: int, version: int) -> list:
+    return [[("되돌리기", cb(sid, version, "undo"))]]

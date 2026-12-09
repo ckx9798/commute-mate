@@ -14,20 +14,10 @@ from datetime import datetime, timedelta
 from commute_mate.clock import KST, hhmm, service_date
 from commute_mate.domain.session import Session
 from commute_mate.engine import Engine
+from commute_mate.messages import STATE_KO
 from commute_mate.store import Store
 
 WEEKDAYS = "월화수목금토일"
-STATE_KO = {
-    "pinged": "출근 알림을 보냈고 [나가요]를 기다리는 중",
-    "departing": "집을 나서 승차역으로 가는 중 (출발 카운트다운)",
-    "riding": "열차를 타고 가는 중",
-    "alighting": "곧 내릴 역 (하차 알림 중)",
-    "transferring": "환승역에서 갈아탈 열차를 기다리는 중",
-    "done": "도착해서 끝남",
-    "skipped": "오늘은 쉬는 날로 처리됨",
-    "expired": "응답이 없어 만료됨",
-    "cancelled": "취소됨",
-}
 KIND_KO = {
     "ping": "출근 알림", "reping": "출근 알림 다시 물어봄", "judge": "출발 판정", "boarded": "탑승 확인",
     "xfer": "환승 안내", "alight1": "하차 1차 알림", "alight2": "하차 2차 알림", "end": "하차 알림 종료",
