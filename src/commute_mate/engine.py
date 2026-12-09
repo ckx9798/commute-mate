@@ -33,6 +33,7 @@ from commute_mate.domain.timetable import Candidate, TrainStop, candidates, stop
 from commute_mate.messenger.base import Messenger, SendFailed, SendUnknown
 from commute_mate.onboarding import Directory, Onboarding, Reply
 from commute_mate.seoul.errors import SeoulUnavailable
+from commute_mate.transfer_info import ahead_names, fast_transfer, transfer_seconds
 
 log = logging.getLogger(__name__)
 
@@ -219,6 +220,7 @@ class Engine:
         route = self.store.get_route(chat)
         if not route:
             return None
+        route = await self._fill_transfer(chat, route)
         lr = route if leg == 0 else route.get("leg2")
         if not lr:
             return None
@@ -278,6 +280,32 @@ class Engine:
         )
         self._ctxs[key] = ctx
         return ctx
+
+    async def _fill_transfer(self, chat: int, route: dict) -> dict:
+        """이 기능 전에 저장된 환승 경로(xfer_src 없음)를 공개 데이터로 한 번 채운다. 데이터에 없으면 값은 두고 "user"로 표시.
+        역 목록을 못 받으면 아무것도 바꾸지 않는다(다음에 다시 시도)."""
+        lr2 = route.get("leg2")
+        if not lr2 or lr2.get("xfer_src"):
+            return route
+        try:
+            stations = await self.directory.stations(route["line"])
+        except SeoulUnavailable:
+            return route
+        t_cd, t_name = route["stations"][-1]["cd"], route["stations"][-1]["name"]
+        sec = transfer_seconds(route["line"], t_name, lr2["line"])
+        lr2 = dict(lr2)
+        if sec is None:
+            lr2["xfer_src"] = "user"
+        else:
+            lr2.update(transfer_s=sec, xfer_src="data")
+            ahead = ahead_names(stations, route["board_cd"], route["next_cd"], t_cd, route["line"] in LOOP_LINES)
+            fast = fast_transfer(route["line"], t_name, ahead, lr2["line"], lr2["stations"][1]["name"])
+            if fast:
+                lr2["fast_xfer"] = fast
+        route = {**route, "leg2": lr2}
+        self.store.save_route(chat, route)
+        log.info("환승 정보 채움", extra={"chat": chat, "transfer_s": lr2["transfer_s"], "fast": lr2.get("fast_xfer")})
+        return route
 
     def _fresh(self, ctx: Ctx, now: int) -> bool:
         return now - ctx.last_ok <= 90
@@ -536,7 +564,7 @@ class Engine:
             self.store.expire(s2.id, s2.version, "alight1", 1)
         text = M.boarded(
             mode, self._board_exp(ctx, c, now), c.train_no, ctx.names[ctx.path[-1]], eta, max(eta - (150 if skip_first else 300), now), basis, d,
-            transfer=note,
+            transfer=note, fast=lr2.get("fast_xfer") if note else None,
         )
         await self._send(s2, "boarded", 1, text, M.boarded_buttons(s2.id, s2.version))
         self.store.log_event(s2.id, "boarded", {"mode": mode, "train": c.key})
@@ -598,6 +626,7 @@ class Engine:
         eta = alight_eta(c.alight_arr + d)
         slots = alight_slots(eta)
         xfer_line = M.line_label(ctx.route["leg2"]["line"]) if s.leg == 0 and ctx.route.get("leg2") else None
+        fast = ctx.route["leg2"].get("fast_xfer") if xfer_line else None
         if ctx.model.arrived(c.train_no, ctx.path[-1]) or now > eta + 60:
             done = self.store.done_set(s.id, s.version)
             for sl in slots:
@@ -631,9 +660,9 @@ class Engine:
         remaining = remaining_stations(ctx.path, obs_cd, arrs, now)
         alight = ctx.names[ctx.path[-1]]
         if send.kind == "alight1":
-            text, buttons = M.alight1(alight, remaining, eta, basis, d, transfer=xfer_line), None
+            text, buttons = M.alight1(alight, remaining, eta, basis, d, transfer=xfer_line, fast=fast), None
         else:
-            text, buttons = M.alight2(alight, remaining, eta, now, transfer=xfer_line), M.ack_buttons(s.id, s.version)
+            text, buttons = M.alight2(alight, remaining, eta, now, transfer=xfer_line, fast=fast), M.ack_buttons(s.id, s.version)
         await self._send(s, send.kind, send.seq, text, buttons, resend_unknown=True)
         if send.kind == "alight2" and s.state is State.RIDING:
             s2, _ = apply(s, Ev.ALIGHT_PHASE, now)

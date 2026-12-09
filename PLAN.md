@@ -2,7 +2,7 @@
 # 출근 메이트 구현 계획 (v2.5)
 
 - 작성: 2026-12-08 (화) · 입력 기획서: [`docs/day1-blueprint.md`](docs/day1-blueprint.md) (gist d5a5e9c2, AX School Day 1 기획 질문지)
-- 상태: **v2.5** (v2.4 + 12/9 첫 실사용 반영: 출근 중 정정(버튼·Hermes 말), 애매하면 묻기, 호스트를 Windows WSL2로, §5.5·§11. 설계 [docs/superpowers/specs/2026-12-09-train-correction-design.md](docs/superpowers/specs/2026-12-09-train-correction-design.md)). v2.4: 호스트 변경: 집 Windows 데스크탑 취소, 사용자의 다른 맥에서 Hermes Agent 플러그인으로 실행, §11). v2.3: 한 번 갈아타는 경로 지원(§5.9). v2.2: 온보딩으로 경로 저장, 마지막 문구 "하차알림을 종료합니다.", 추가 경로는 추후. v2 사용자 지시: ① 오늘 준완성 단계로 배포 ② 집에서 [나가요]를 누르는 순간부터 자동화, [탔어요]는 탈 수 있는 열차 탑승 확인용 ③ 출발 카운트다운 포함, 실시간 API + 기본 시간표 + [나가요] 시각 조합, 녹화 데이터 불필요
+- 상태: **v2.6** (v2.5 + 호스트: Windows WSL2 전환을 보류하고 그 맥으로 운영, §11). v2.5: (v2.4 + 12/9 첫 실사용 반영: 출근 중 정정(버튼·Hermes 말), 애매하면 묻기, 호스트를 Windows WSL2로, §5.5·§11. 설계 [docs/superpowers/specs/2026-12-09-train-correction-design.md](docs/superpowers/specs/2026-12-09-train-correction-design.md)). v2.4: 호스트 변경: 집 Windows 데스크탑 취소, 사용자의 다른 맥에서 Hermes Agent 플러그인으로 실행, §11). v2.3: 한 번 갈아타는 경로 지원(§5.9). v2.2: 온보딩으로 경로 저장, 마지막 문구 "하차알림을 종료합니다.", 추가 경로는 추후. v2 사용자 지시: ① 오늘 준완성 단계로 배포 ② 집에서 [나가요]를 누르는 순간부터 자동화, [탔어요]는 탈 수 있는 열차 탑승 확인용 ③ 출발 카운트다운 포함, 실시간 API + 기본 시간표 + [나가요] 시각 조합, 녹화 데이터 불필요
 - 작업 폴더: 작업 맥의 로컬 폴더 `sub` (빈 새 프로젝트, git 아님)
 
 ## 0. 일정과 입력
@@ -312,7 +312,12 @@ slack(t)  = deadline(t) − now
 
 ## 11. 운영
 
-### 호스트: Windows WSL2 + Hermes Agent (v2.5)
+### 호스트: 그 맥 + Hermes Agent (v2.6)
+
+- 2026-12-09 23:55 사용자 결정: Windows WSL2 전환을 보류하고 당분간 그 맥(v2.4 호스트)으로 운영한다. 그 맥 launchd 게이트웨이를 새 코드로 재시작했다. 출근 DB는 그 맥 것을 그대로 쓴다
+- Windows로 옮길 때는 아래 v2.5 계획과 [docs/windows-server.md](docs/windows-server.md)를 따른다
+
+### (보류) 호스트: Windows WSL2 + Hermes Agent (v2.5)
 
 - 2026-12-09 사용자 결정: 맥은 코드 개발용으로만 쓰고, 집 Windows 데스크탑의 WSL2(Ubuntu)를 서버로 쓴다. 코드는 고치지 않고 옮긴다. Windows에 직접 설치는 하지 않는다(플러그인의 `fcntl` 잠금, sh 설치 스크립트, 로그아웃 때 게이트웨이 멈춤)
 - 출근 DB와 Hermes 기억은 옮기지 않고 새로 시작한다(`/start`로 경로 다시 등록). 원격 접속은 WSL 안의 Tailscale + SSH
@@ -974,6 +979,8 @@ ENG DUAL VOICES — CONSENSUS TABLE:
 | 80 | v2.5 | 정정은 바로 적용 + [되돌리기](직전 하나), [오늘 그만]도 되돌릴 수 있게 | 사용자 결정 | 출근 중에는 확인을 누를 여유가 없다 | 바꾸기 전 확인 |
 | 81 | v2.5 | 한 번에 머지(자동 테스트 + 이 맥의 진짜 Hermes 시험 통과 뒤) | 사용자 결정 | 반쪽 기능으로 출근하지 않게 | 버그 수정만 먼저 |
 | 82 | v2.5 | 봇 토큰은 Windows 전환 때 새로 받기, 그 맥 Hermes는 끄기 | 사용자 결정 | 같은 봇을 두 곳이 받지 않게 하는 가장 확실한 방법 | 그 맥 게이트웨이만 끄기 |
+| 83 | v2.6 | Windows WSL2 전환 보류, 당분간 그 맥으로 운영 (#77 보류) | 사용자 결정 | Windows는 상시 켜 둔 인터넷 연결 PC가 필요하고, 그 맥에 이미 게이트웨이·DB·경로가 있다 | 오늘 밤 Windows 세팅 |
+| 84 | v2.6 | 환승 시간 = 공개 데이터(서울교통공사 환승 소요시간) + 60초, 빠른 환승(국토교통부) 안내, 파일로 넣음 ([설계](docs/superpowers/specs/2026-12-10-transfer-data-design.md)) | 사용자 결정 | 묻지 않고 채우기, 해당 데이터는 API 없음 | 계속 묻기, 공공 API |
 
 ## v2 재검토 (사용자 지시 후, Phase 1B + Phase 3 재실행)
 

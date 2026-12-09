@@ -130,13 +130,15 @@ def boarded(
     basis: str,
     delay: int,
     transfer: tuple[str, str, int | None] | None = None,
+    fast: str | None = None,
 ) -> str:
-    """transfer=(갈아탈 호선, 최종 하차역, 최종 도착 예정 또는 None)."""
+    """transfer=(갈아탈 호선, 최종 하차역, 최종 도착 예정 또는 None). fast=빠른 환승 위치("칸-문")."""
     head = f"✅ {hhmm(board_time)} 열차({train_no}호) 탄 걸로 볼게요" if mode == "auto" else f"✅ 탑승 확인 · {hhmm(board_time)} 열차({train_no}호)"
     lines = [head, f"{alight} {hhmm(eta)} 도착 예정 · 첫 알림 {hhmm(first_alert)}"]
     if transfer is not None:
         line2, dest, dest_eta = transfer
-        lines.append(f"{alight}에서 {line2} 갈아타기 → {dest} {hhmm(dest_eta)}쯤 도착" if dest_eta is not None else f"{alight}에서 {line2} 갈아타기 → {dest}")
+        line = f"{alight}에서 {line2} 갈아타기 → {dest} {hhmm(dest_eta)}쯤 도착" if dest_eta is not None else f"{alight}에서 {line2} 갈아타기 → {dest}"
+        lines.append(line + _fast_tail(fast))
     lines.append(basis_label(basis, delay))
     return "\n".join(lines)
 
@@ -145,14 +147,18 @@ def boarded_buttons(sid: int, version: int) -> list:
     return [[("다른 열차 탔어요", cb(sid, version, "other"))], [("오늘 그만", cb(sid, version, "cancel"))]]
 
 
-def alight1(alight: str, remaining: int, eta: int, basis: str, delay: int, transfer: str | None = None) -> str:
-    tail = f" {_euro(transfer)} 갈아탈 역이에요." if transfer else ""
+def _fast_tail(fast: str | None) -> str:
+    return f" · 빠른 환승 {fast}" if fast else ""
+
+
+def alight1(alight: str, remaining: int, eta: int, basis: str, delay: int, transfer: str | None = None, fast: str | None = None) -> str:
+    tail = f" {_euro(transfer)} 갈아탈 역이에요{_fast_tail(fast)}." if transfer else ""
     return f"🔔 곧 {_ieyo(alight)}. {remaining}정거장 남았어요 ({hhmm(eta)} 도착 예정 · {basis_label(basis, delay)}){tail}"
 
 
-def alight2(alight: str, remaining: int, eta: int, now: int, transfer: str | None = None) -> str:
+def alight2(alight: str, remaining: int, eta: int, now: int, transfer: str | None = None, fast: str | None = None) -> str:
     where = "다음 역이" if remaining <= 1 else f"{remaining}정거장 뒤가"
-    todo = f"{_euro(transfer)} 갈아탈 준비하세요" if transfer else "내릴 준비하세요"
+    todo = f"{_euro(transfer)} 갈아탈 준비하세요{_fast_tail(fast)}" if transfer else "내릴 준비하세요"
     return f"🔔 {where} {_ieyo(alight)}. {todo} (약 {max(1, _mins(eta - now))}분)"
 
 

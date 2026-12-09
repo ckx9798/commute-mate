@@ -6,7 +6,7 @@
 
 > 인계 메모: [docs/HANDOVER.md](docs/HANDOVER.md) — 운영 상태, 넘길 값, 지킬 규칙, 남은 일을 한곳에 모았다.
 
-12/9 첫 실사용에서 늦게 나간 날 지연된 이전 열차를 탔는데 봇이 다음 열차로 보고, 고칠 수 없었다. 브랜치 `fix/train-correction`에서 고쳤다(설계 [docs/superpowers/specs/2026-12-09-train-correction-design.md](docs/superpowers/specs/2026-12-09-train-correction-design.md)). 호스트는 그 맥에서 **Windows WSL2**로 옮긴다(PLAN v2.5 §11). **같은 봇은 한 곳에서만 켠다. 평일 07:30~09:30에는 배포·재시작하지 않는다.**
+12/9 첫 실사용에서 늦게 나간 날 지연된 이전 열차를 탔는데 봇이 다음 열차로 보고, 고칠 수 없었다. 브랜치 `fix/train-correction`에서 고쳤다(설계 [docs/superpowers/specs/2026-12-09-train-correction-design.md](docs/superpowers/specs/2026-12-09-train-correction-design.md)). 호스트는 **당분간 그 맥(MacBook Air)**이다. Windows WSL2 전환은 보류했다(12/9 23:55, PLAN v2.6 §11). **같은 봇은 한 곳에서만 켠다. 평일 07:30~09:30에는 배포·재시작하지 않는다.**
 
 ### 1. 머지 전 (이 맥, 오늘)
 
@@ -15,9 +15,12 @@
 - [ ] 시험을 통과하면 푸시·main 머지(그때 승인)
 - [ ] 이 맥 게이트웨이 멈추기(이 맥은 개발용)
 
-### 2. Windows 전환 (오늘 밤, 실행 문서 [docs/windows-server.md](docs/windows-server.md))
+### 2. Windows 전환 (보류, 실행 문서 [docs/windows-server.md](docs/windows-server.md))
 
-운영 봇을 받는 곳이 없어 테스트 봇 없이 운영 봇 토큰으로 바로 설치하고, 토큰 교체는 맨 끝에 한다.
+12/9 밤 사용자 결정으로 보류하고 그 맥으로 운영한다. 다시 할 때는 그 맥 게이트웨이를 끄는 시점과 토큰 교체(I단계)를 같이 맞춘다.
+
+- [x] 그 맥 게이트웨이를 새 코드(`4067153`)로 재시작 (12/9 23:51, 테스트 301개 통과, 텔레그램·출근 메이트 연결 확인)
+- [ ] 그 맥 잠들지 않게: 뚜껑 닫힘 대비 `sudo pmset -c disablesleep 1`, macOS 자동 업데이트 설치 끄기
 
 - [x] A 이 맥 Tailscale(`dev-mac`)·SSH 키 (12/9 18:26)
 - [ ] B WSL2·systemd → C Tailscale·SSH 접속 확인(되면 Claude에게 알림)
@@ -27,15 +30,16 @@
 - [ ] I @BotFather `/revoke` → 새 토큰을 Windows에만
 - [ ] 못 끝내면 K: 이 맥에서 `caffeinate -is ~/.local/bin/hermes gateway run` (Windows 게이트웨이가 꺼져 있을 때만)
 
-### 3. 그 맥 정리 (다음에 그 맥에 갔을 때)
+### 3. 그 맥 기록 확인
 
-- [ ] `hermes gateway stop`, `hermes gateway uninstall`(launchd 해제)
+- [ ] (Windows로 옮길 때만) `hermes gateway stop`, `hermes gateway uninstall`(launchd 해제)
 - [ ] 12/9 아침 기록 확인: `data/commute.db`의 `sessions`·`outbox`·`events`·`observations`. 새 사실이 나오면 테스트를 더한다
 
 ### 4. 그 밖
 
 - [ ] 친구 chat_id: 친구가 봇에 `/start`를 보내면 개발자 chat에 chat_id가 온다 → `ALLOWED_CHAT_IDS`에 추가. 친구는 Hermes 허용 사용자에는 넣지 않는다(친구 문장은 LLM에 닿지 않음)
 - [ ] 12/11(금) 주간 요약(report.py)과 보고
+- [ ] 환승·빠른 환승 데이터 갱신(연 1회): data.go.kr 15044419(환승 소요시간)·15151816(빠른 환승)을 받아 `src/commute_mate/data/`에 같은 이름의 UTF-8 CSV로 교체
 
 ## 운영
 

@@ -100,6 +100,7 @@ ROUTE_X = {
     "leg2": {
         "line": "신림선", "board_cd": "4406", "next_cd": "4407", "alight_cd": "4408", "inout_tag": 1, "updn_line": "0",
         "stations": [{"cd": f"4{fr}", "name": SL_NAMES[fr]} for fr in (406, 407, 408)], "transfer_s": 180,
+        "xfer_src": "user",  # 사용자가 넣은 값: 공개 데이터로 덮지 않는다
     },
 }
 
@@ -716,3 +717,40 @@ async def test_cmreset_ignored_for_non_dev(env):
     await eng.on_text(USER, "/cmreset")
     assert session(store).state is State.DEPARTING
     assert msgr.texts(USER)[-1] == M.HELP
+
+
+# ---- 환승 시간·빠른 환승 (공개 데이터) ----
+
+async def test_old_route_is_filled_once_from_data(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    old = {**ROUTE_X, "leg2": {k: v for k, v in ROUTE_X["leg2"].items() if k != "xfer_src"}}  # 이 기능 전에 저장된 경로
+    store.save_route(USER, old)
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 5))  # 출근 알림 때 열차 정보를 만들며 채운다
+    leg2 = store.get_route(USER)["leg2"]
+    # 2호선 신림 → 신림선: 데이터 73초 + 60초. 빠른 환승 데이터는 없다
+    assert leg2["transfer_s"] == 133 and leg2["xfer_src"] == "data" and "fast_xfer" not in leg2
+
+
+async def test_user_transfer_value_is_kept(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 5))
+    leg2 = store.get_route(USER)["leg2"]
+    assert leg2["transfer_s"] == 180 and leg2["xfer_src"] == "user"
+
+
+async def test_boarded_and_alerts_show_fast_transfer(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    store.save_route(USER, {**ROUTE_X, "leg2": {**ROUTE_X["leg2"], "fast_xfer": "3-2"}})
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 5))
+    await eng.on_callback(USER, cb_for(msgr, "go"))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 24, 15))
+    texts = msgr.texts(USER)
+    boarded = [t for t in texts if t.startswith("✅")][0]
+    assert "신림에서 신림선 갈아타기 → 서울대벤처타운 08:33쯤 도착 · 빠른 환승 3-2" in boarded
+    assert any("신림선으로 갈아탈 준비하세요 · 빠른 환승 3-2" in t for t in texts)
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 36))
+    leg2_boarded = [t for t in msgr.texts(USER) if t.startswith("✅ 08:30")]
+    assert leg2_boarded and "빠른 환승" not in leg2_boarded[0]  # 2구간 탑승에는 붙이지 않는다

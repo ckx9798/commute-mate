@@ -1,10 +1,11 @@
 """온보딩 대화 흐름. 상태는 dict(draft)로 들고 다니며 store에 그대로 저장한다.
 
-board → (line) → direction → alight → [transfer → transfer_time] → distance → confirm_times/(times_custom)
+board → (line) → direction → alight → [transfer → (transfer_time)] → distance → confirm_times/(times_custom)
       → depart_time → weekdays → baseline → summary
 
 하차역이 고른 호선에 없으면 역 이름 검색으로 그 역의 호선들을 찾고, 두 호선에 같은 이름으로 있는 역을
-환승역 후보로 보여 준다(한 번 갈아타는 경로까지).
+환승역 후보로 보여 준다(한 번 갈아타는 경로까지). 환승 시간과 빠른 환승 위치는 공개 데이터(transfer_info)로 채우고,
+데이터에 없는 환승역일 때만 환승 시간을 묻는다(transfer_time).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from commute_mate.domain.onboarding import (
 )
 from commute_mate.domain.stations import LOOP_LINES, Station, direction_to, find_station, neighbors, path_between
 from commute_mate.seoul.errors import SeoulUnavailable
+from commute_mate.transfer_info import ahead_names, fast_transfer, transfer_seconds
 
 Buttons = list[list[tuple[str, str]]]
 
@@ -121,8 +123,11 @@ class Onboarding:
             xfer = ""
             if leg2:
                 st2 = leg2["stations"]
+                how = _mmss(leg2["transfer_s"])
+                if leg2.get("xfer_src") == "data":
+                    how = f"약 {how}, 공개 데이터 기준" + (f" · 빠른 환승 {leg2['fast_xfer']}" if leg2.get("fast_xfer") else "")
                 xfer = (
-                    f"· {draft['alight_name']}에서 {_line_label(leg2['line'])} 갈아타기 ({_mmss(leg2['transfer_s'])}) → "
+                    f"· {draft['alight_name']}에서 {_line_label(leg2['line'])} 갈아타기 ({how}) → "
                     f"{st2[-1]['name']} ({st2[1]['name']} 방면, {len(st2) - 1}정거장)\n"
                 )
             return Reply(
@@ -236,9 +241,12 @@ class Onboarding:
                 p2 = path_between(st2, t2.cd, nxt2.cd, dest.cd, loop=loop2) if nxt2 else None
                 if p2 is None:
                     continue
+                ahead = ahead_names(stations1, d["board_cd"], d["next_cd"], t1.cd, loop1)
                 options.append({
                     "line": dest.line, "t_cd": t1.cd, "t_name": t1.name, "stations1": _brief(p1), "stations2": _brief(p2),
                     "n1": len(p1) - 1, "n2": len(p2) - 1,
+                    "xfer_s": transfer_seconds(d["line"], t1.name, dest.line),
+                    "fast": fast_transfer(d["line"], t1.name, ahead, dest.line, p2[1].name),
                 })
         if not options and failed is not None and not behind:
             raise failed
@@ -265,7 +273,13 @@ class Onboarding:
             "transfer_s": 180,
         }
         d.pop("xfer_options", None)
-        d["step"] = "transfer_time"
+        if o.get("xfer_s"):  # 공개 데이터에 있으면 묻지 않는다
+            d["leg2"].update(transfer_s=o["xfer_s"], xfer_src="data")
+            if o.get("fast"):
+                d["leg2"]["fast_xfer"] = o["fast"]
+            d["step"] = "distance"
+        else:
+            d["step"] = "transfer_time"
         return d, self.prompt(d), None
 
     async def _on_transfer_time(self, d: dict, inp: str):
@@ -273,6 +287,7 @@ class Onboarding:
         if not sec:
             return d, Reply("갈아타는 데 걸리는 시간을 분으로 보내 주세요. (예: 3)", self.prompt(d).buttons), None
         d["leg2"]["transfer_s"] = sec
+        d["leg2"]["xfer_src"] = "user"
         d["step"] = "distance"
         return d, self.prompt(d), None
 

@@ -5,6 +5,6 @@ __pycache__/
 .superpowers/
 .remember/
 dist/
-data/
+/data/
 .pytest_cache/
 .hermes-vendor/

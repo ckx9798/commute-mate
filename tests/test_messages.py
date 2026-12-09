@@ -89,6 +89,17 @@ def test_transfer_station_alerts_say_transfer_not_alight():
     assert "5호선으로 갈아탈 준비" in a2 and "내릴 준비" not in a2
 
 
+def test_transfer_alerts_carry_fast_transfer():
+    a1 = M.alight1("공덕", remaining=3, eta=H(8, 40), basis="tt", delay=0, transfer="5호선", fast="1-1")
+    assert "5호선으로 갈아탈 역이에요 · 빠른 환승 1-1." in a1
+    a2 = M.alight2("공덕", remaining=2, eta=H(8, 40), now=H(8, 38), transfer="5호선", fast="1-1")
+    assert "5호선으로 갈아탈 준비하세요 · 빠른 환승 1-1 (약 2분)" in a2
+    b = M.boarded("auto", H(8, 20), "6332", "공덕", H(8, 40), H(8, 35), "tt", 0, transfer=("5호선", "여의도", H(8, 50)), fast="1-1")
+    assert "공덕에서 5호선 갈아타기 → 여의도 08:50쯤 도착 · 빠른 환승 1-1" in b
+    assert "빠른 환승" not in M.alight1("공덕", 3, H(8, 40), "tt", 0, transfer="5호선")
+    assert "5호선으로 갈아탈 역이에요." in M.alight1("공덕", 3, H(8, 40), "tt", 0, transfer="5호선")
+
+
 def test_transfer_guide_names_train_next_and_arrival():
     t = M.transfer("공덕", "5호선", "마포", target_arr=H(8, 44), next_arr=H(8, 48), dest="여의도", dest_eta=H(8, 50), basis="tt", delay=0)
     assert "공덕에서 5호선" in t and "마포 방면" in t and "08:44 열차" in t and "다음 08:48" in t and "여의도 08:50" in t

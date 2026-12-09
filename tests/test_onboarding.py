@@ -159,29 +159,43 @@ async def test_other_line_alight_offers_transfer_stations():
 
 
 async def test_transfer_route_is_saved_with_second_leg():
-    _, reply, route = await run(XFER + ["xfer:0", "xmin:3", "dist:600", "times:ok", "8:10", "days:weekdays", "base:0", "save"])
+    _, reply, route = await run(XFER + ["xfer:0", "dist:600", "times:ok", "8:10", "days:weekdays", "base:0", "save"])
     assert route["line"] == "02호선" and route["alight_cd"] == "0233"
     assert [s["name"] for s in route["stations"]] == ["신도림", "대림"]
     leg2 = route["leg2"]
     assert leg2["line"] == "07호선" and leg2["board_cd"] == "2741" and leg2["next_cd"] == "2742" and leg2["alight_cd"] == "2743"
     assert [s["name"] for s in leg2["stations"]] == ["대림", "남구로", "가산디지털단지"]
-    assert leg2["transfer_s"] == 180 and leg2["inout_tag"] == 1 and leg2["updn_line"] == "0"
+    assert leg2["inout_tag"] == 1 and leg2["updn_line"] == "0"
+    # 대림 2→7호선: 데이터 230초 + 60초. 픽스처 2호선은 네 역뿐이라(순환 반 바퀴 = 2역) 빠른 환승은 못 찾는다
+    assert leg2["transfer_s"] == 290 and leg2["xfer_src"] == "data" and "fast_xfer" not in leg2
+
+
+async def test_transfer_time_is_not_asked_when_data_has_it():
+    draft, reply, _ = await run(XFER + ["xfer:0"])
+    assert draft["step"] == "distance"
+
+
+async def test_summary_shows_fast_transfer(monkeypatch):
+    monkeypatch.setattr("commute_mate.onboarding.fast_transfer", lambda *a: "1-1")
+    _, reply, _ = await run(XFER + ["xfer:0", "dist:600", "times:ok", "8:10", "days:weekdays", "base:0"])
+    assert "(약 5분, 공개 데이터 기준 · 빠른 환승 1-1)" in reply.text
 
 
 async def test_transfer_shows_in_summary_and_checks_both_directions():
     ob = Onboarding(FakeDirectory())
     d = ob.start()
-    for inp in XFER + ["xfer:0", "xmin:3", "dist:600", "times:ok", "8:10", "days:weekdays"]:
+    for inp in XFER + ["xfer:0", "dist:600", "times:ok", "8:10", "days:weekdays"]:
         d, reply, _ = await ob.handle(d, inp)
     d, reply, _ = await ob.handle(d, "base:0")
-    assert "대림에서 7호선 갈아타기 (3분) → 가산디지털단지 (남구로 방면, 2정거장)" in reply.text
+    assert "대림에서 7호선 갈아타기 (약 5분, 공개 데이터 기준) → 가산디지털단지 (남구로 방면, 2정거장)" in reply.text
     await ob.handle(d, "save")
     assert ob.dir.inout_calls == [("02호선", "0234", "0233"), ("07호선", "2741", "2742")]
 
 
-async def test_transfer_minutes_typed():
+async def test_transfer_minutes_typed(monkeypatch):
+    monkeypatch.setattr("commute_mate.onboarding.transfer_seconds", lambda *a: None)  # 데이터에 없을 때만 묻는다
     draft, reply, _ = await run(XFER + ["xfer:0", "4분"])
-    assert draft["step"] == "distance" and draft["leg2"]["transfer_s"] == 240
+    assert draft["step"] == "distance" and draft["leg2"]["transfer_s"] == 240 and draft["leg2"]["xfer_src"] == "user"
     draft, reply, _ = await run(XFER + ["xfer:0", "많이"])
     assert draft["step"] == "transfer_time"
 
