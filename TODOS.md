@@ -4,6 +4,8 @@
 
 ## 지금 할 일 (2026-12-09 저녁 기준)
 
+> 인계 메모: [docs/HANDOVER.md](docs/HANDOVER.md) — 운영 상태, 넘길 값, 지킬 규칙, 남은 일을 한곳에 모았다.
+
 12/9 첫 실사용에서 늦게 나간 날 지연된 이전 열차를 탔는데 봇이 다음 열차로 보고, 고칠 수 없었다. 브랜치 `fix/train-correction`에서 고쳤다(설계 [docs/superpowers/specs/2026-12-09-train-correction-design.md](docs/superpowers/specs/2026-12-09-train-correction-design.md)). 호스트는 그 맥에서 **Windows WSL2**로 옮긴다(PLAN v2.5 §11). **같은 봇은 한 곳에서만 켠다. 평일 07:30~09:30에는 배포·재시작하지 않는다.**
 
 ### 1. 머지 전 (이 맥, 오늘)
@@ -17,7 +19,8 @@
 
 운영 봇을 받는 곳이 없어 테스트 봇 없이 운영 봇 토큰으로 바로 설치하고, 토큰 교체는 맨 끝에 한다.
 
-- [ ] A 이 맥 Tailscale·SSH 키 → B WSL2·systemd → C Tailscale·SSH 접속 확인(되면 Claude에게 알림)
+- [x] A 이 맥 Tailscale(`dev-mac`)·SSH 키 (12/9 18:26)
+- [ ] B WSL2·systemd → C Tailscale·SSH 접속 확인(되면 Claude에게 알림)
 - [ ] D Hermes 설치·ChatGPT 로그인 → E 레포·비밀 값·플러그인 → F 게이트웨이 서비스
 - [ ] G `/start` 경로 등록(월곡 → 공덕 → 여의도, 08:30, 평일)
 - [ ] H 작업 스케줄러·절전·업데이트 사용 시간 → 로그인 없이 재부팅 시험
