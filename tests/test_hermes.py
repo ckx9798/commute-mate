@@ -24,6 +24,8 @@ from tests.test_engine import DEV, STRANGER, USER, env  # noqa: F401  (fixture)
         (USER, "오늘 날씨 어때?", False),
         (USER, "/status", False),  # 개발자만
         (DEV, "/status", True),
+        (DEV, "/cmreset", True),
+        (USER, "/cmreset", False),  # 개발자만
         (STRANGER, "나가요", False),
         (STRANGER, "/start", False),
     ],

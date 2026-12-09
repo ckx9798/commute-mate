@@ -872,6 +872,9 @@ class Engine:
                 await self.msgr.send(chat, toast)
         elif t == "/status" and chat == self.cfg.dev_chat_id:
             await self.msgr.send(chat, self._status(sd))
+        elif t == "/cmreset" and chat == self.cfg.dev_chat_id:
+            await self.reset_today(chat)
+            await self.msgr.send(chat, M.RESET)
         else:
             await self.msgr.send(chat, M.HELP if self.store.get_route(chat) else M.NO_ROUTE)
 
@@ -885,7 +888,7 @@ class Engine:
         t = (text or "").strip()
         if t.startswith("/start") or t in GO_WORDS or t in BOARD_WORDS:
             return True
-        if t == "/status" and chat == self.cfg.dev_chat_id:
+        if t in ("/status", "/cmreset") and chat == self.cfg.dev_chat_id:
             return True
         draft = self.store.get_onboarding(chat)
         return draft is not None and not self._onboarding_idle(draft) and draft.get("step") not in (None, "done")
@@ -985,6 +988,15 @@ class Engine:
             await self._tick_session(s2, sd, now)
             return None
         return M.STALE
+
+    async def reset_today(self, chat: int) -> None:
+        """시험용. 오늘 세션을 지우고 그 chat의 열차 정보 캐시를 버린다. 같은 날 [나가요]부터 다시 할 수 있다."""
+        sd, _ = self._now()
+        async with self._lock(chat):
+            s = self.store.get_session(chat, str(sd))
+            if s is not None:
+                self.store.delete_session(s.id)
+            self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}
 
     async def _onboarding_input(self, chat: int, inp: str) -> None:
         draft = self.store.get_onboarding(chat) or self.onb.start()

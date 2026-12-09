@@ -690,3 +690,29 @@ async def test_unboard_on_second_leg_returns_to_transfer(xenv):
     await run_until(eng, clock, kst(2026, 12, 9, 8, 33))
     s = session(store)
     assert s.state is State.TRANSFERRING and s.target_key.startswith("4003@")
+
+
+# ---- /cmreset (개발자 전용) ----
+
+async def test_cmreset_lets_dev_start_again(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    store.save_route(DEV, ROUTE)
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(DEV, "나가요")
+    assert (await eng.change(DEV, "stop")).ok
+    await eng.on_text(DEV, "/cmreset")
+    assert store.get_session(DEV, "2026-12-09") is None
+    assert msgr.texts(DEV)[-1] == M.RESET
+    await eng.on_text(DEV, "나가요")
+    assert store.get_session(DEV, "2026-12-09").state is State.DEPARTING
+
+
+async def test_cmreset_ignored_for_non_dev(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await eng.on_text(USER, "/cmreset")
+    assert session(store).state is State.DEPARTING
+    assert msgr.texts(USER)[-1] == M.HELP

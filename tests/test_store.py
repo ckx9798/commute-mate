@@ -71,3 +71,15 @@ def test_store_loads_rows_without_new_fields():
     st.db.execute("INSERT INTO sessions (chat_id, date, state, data) VALUES (?,?,?,?)", (10, "2026-12-09", "riding", json.dumps(old)))
     s = st.get_session(10, "2026-12-09")
     assert s.undo is None and s.depart_at is None and s.quiet_before is None and s.train_key == "2103@1"
+
+
+def test_delete_session_removes_its_outbox_and_events():
+    st = store()
+    a = st.get_or_create_session(10, "2026-12-09")
+    b = st.get_or_create_session(11, "2026-12-09")
+    for s in (a, b):
+        st.claim(s.id, 0, "ping", 1)
+        st.log_event(s.id, "boarded")
+    st.delete_session(a.id)
+    assert st.get_session(10, "2026-12-09") is None and st.outbox_for(a.id) == [] and st.events_for(a.id) == []
+    assert st.get_session(11, "2026-12-09") is not None and st.outbox_for(b.id) and st.events_for(b.id)

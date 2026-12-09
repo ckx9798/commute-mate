@@ -109,6 +109,11 @@ class Store:
     def save_session(self, s: Session) -> None:
         self.db.execute("UPDATE sessions SET state=?, data=?, updated_at=? WHERE id=?", (s.state.value, self._dump(s), _utc(), s.id))
 
+    def delete_session(self, sid: int) -> None:
+        """시험용(/cmreset). 세션과 그 세션의 발송 기록·이벤트를 지운다. id는 다시 쓰이지 않는다(AUTOINCREMENT)."""
+        for table, col in (("outbox", "session_id"), ("events", "session_id"), ("sessions", "id")):
+            self.db.execute(f"DELETE FROM {table} WHERE {col}=?", (sid,))
+
     def recent_sessions(self, chat_id: int, since: str) -> list[Session]:
         """since(운행일 YYYY-MM-DD) 이후 세션, 최근 날짜부터."""
         rows = self.db.execute("SELECT id, data FROM sessions WHERE chat_id=? AND date>=? ORDER BY date DESC", (chat_id, since))

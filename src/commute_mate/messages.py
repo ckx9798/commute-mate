@@ -235,3 +235,4 @@ WHICH_TIME = "몇 시에 나가실지 '08:40'처럼 알려 주세요."
 def changed_depart(dep: int, ping_at: int, now: int) -> str:
     when = f"{hhmm(ping_at)}에 알려 드릴게요" if ping_at > now else "곧 출근 알림을 보낼게요"
     return f"✅ 오늘 출발을 {hhmm(dep)}으로 바꿨어요. {when}"
+RESET = "오늘 세션을 지웠어요. [나가요]부터 다시 시험할 수 있어요."
