@@ -947,6 +947,9 @@ class Engine:
         elif t == "/cmreset" and chat == self.cfg.dev_chat_id:
             await self.reset_today(chat)
             await self.msgr.send(chat, M.RESET)
+        elif t == "/new" and self.member_chat is not None and chat not in self.cfg.allowed:
+            self.member_chat.forget(chat)
+            await self.msgr.send(chat, M.CHAT_NEW)
         elif self.member_chat is not None and chat not in self.cfg.allowed:
             self._spawn(self._member_answer(chat, t))  # 모델 응답을 기다리는 동안 다른 업데이트를 막지 않는다
         else:

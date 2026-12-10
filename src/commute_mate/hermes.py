@@ -223,7 +223,7 @@ class CommutePlugin:
 
     async def _member_complete(self, messages: list[dict]) -> str:
         kw = {"model": self.cfg.member_chat_model} if self.cfg.member_chat_model else {}
-        r = await self.llm.acomplete(messages, max_tokens=400, timeout=40, purpose="commute-mate member chat", **kw)
+        r = await self.llm.acomplete(messages, max_tokens=1500, timeout=60, purpose="commute-mate member chat", **kw)
         return (r.text or "").strip()
 
     # ------------------------------------------------------------------ Hermes 연결

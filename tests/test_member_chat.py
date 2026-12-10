@@ -58,6 +58,31 @@ async def test_member_question_is_answered_with_own_commute_only(cenv):
     assert set(info) == {"route", "today", "history"}
 
 
+async def test_zero_daily_limit_means_unlimited(cenv):
+    eng, store, msgr, clock, llm = cenv
+    eng.member_chat.daily_limit = 0
+    for _ in range(30):
+        await eng.on_text(FRIEND, "질문")
+        await eng.drain()
+    assert len(llm.calls) == 30
+
+
+async def test_general_questions_go_to_model_with_commute_info_as_background(cenv):
+    eng, store, msgr, clock, llm = cenv
+    await eng.on_text(FRIEND, "파이썬으로 리스트 뒤집는 법 알려줘")
+    await eng.drain()
+    assert len(llm.calls) == 1 and "출근 외" in llm.calls[0][0]["content"]
+
+
+async def test_new_command_clears_conversation(cenv):
+    eng, store, msgr, clock, llm = cenv
+    await eng.on_text(FRIEND, "첫 질문")
+    await eng.drain()
+    await eng.on_text(FRIEND, "/new")
+    assert msgr.texts(FRIEND)[-1] == M.CHAT_NEW and eng.member_chat.history(FRIEND) == []
+    assert len(llm.calls) == 1
+
+
 async def test_daily_limit_then_notice(cenv):
     eng, store, msgr, clock, llm = cenv
     for _ in range(3):
@@ -91,8 +116,8 @@ async def test_long_question_and_answer_are_trimmed(cenv):
     llm.reply = "가" * 5000
     await eng.on_text(FRIEND, "나" * 3000)
     await eng.drain()
-    assert len(llm.calls[0][-1]["content"]) == 500
-    assert len(msgr.texts(FRIEND)[-1]) <= 1500
+    assert len(llm.calls[0][-1]["content"]) == 2000
+    assert len(msgr.texts(FRIEND)[-1]) <= 3500
 
 
 async def test_config_users_and_engine_words_do_not_use_member_chat(cenv):
@@ -131,10 +156,12 @@ async def test_follow_up_sees_own_recent_turns_only(cenv):
 async def test_history_is_capped_and_forgotten_on_leave(cenv):
     eng, store, msgr, clock, llm = cenv
     eng.member_chat.daily_limit = 50
-    for i in range(10):
+    for i in range(12):
         await eng.on_text(FRIEND, f"q{i}")
         await eng.drain()
     turns = [m for m in llm.calls[-1] if m["role"] != "system"]
-    assert len(turns) == 7 and turns[-1]["content"] == "q9"  # 앞의 3턴(6개) + 지금 질문
+    assert len(turns) == 21 and turns[-1]["content"] == "q11"  # 앞의 10턴(20개) + 지금 질문
+    clock.set(kst(2026, 12, 10, 7, 50))  # 날이 바뀌어도 대화는 이어진다
+    assert len(eng.member_chat.history(FRIEND)) == 20
     await eng.on_text(FRIEND, "/leave")
     assert eng.member_chat.history(FRIEND) == []
