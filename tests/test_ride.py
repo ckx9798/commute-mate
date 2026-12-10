@@ -16,9 +16,10 @@ def test_alight_slots_at_two_before_and_previous_station():
     assert all(x.deadline == ETA + 60 for x in s)
 
 
-def test_two_stop_leg_has_only_get_off_alert():
-    # 2정거장: 1차 역이 승차역이라 1차가 없다(탑승 메시지가 대신한다)
-    assert [(x.kind, x.at) for x in alight_slots(ARRS[2:], ETA)] == [("alight2", H(8, 22))]
+def test_three_stops_or_fewer_have_only_get_off_alert():
+    # 3정거장 이하는 1차가 타자마자 와서 탑승 메시지와 겹친다 → 2차만(사용자 결정 12/10)
+    assert [(x.kind, x.at) for x in alight_slots(ARRS[1:], ETA)] == [("alight2", H(8, 22))]  # 3정거장
+    assert [(x.kind, x.at) for x in alight_slots(ARRS[2:], ETA)] == [("alight2", H(8, 22))]  # 2정거장
 
 
 def test_one_stop_leg_alerts_at_boarding_station():

@@ -533,36 +533,39 @@ async def test_two_stop_second_leg_has_only_get_off_alert(xenv):
     assert "🔔 다음 역이 서울대벤처타운이에요. 내릴 준비하세요" in texts and texts[-1] == M.END
 
 
-async def test_late_boarding_skips_first_alert_already_past(xenv):
-    # 2구간 4002(신림 08:30:30 출발) → 관악산(3정거장). 1차 = 서원 08:32. 08:32:30에 [탔어요]면 1차는 건너뛴다
+async def test_late_auto_boarding_skips_first_alert_already_past(env):
+    # 2104(신도림 08:16:30 출발) → 신림 4정거장. 1차 = 구로디지털단지 08:20.
+    # 출발 기록이 늦게 와서 08:20 넘어 탑승 처리되면 1차는 건너뛰고 탑승 메시지가 대신한다
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 9, 8, 5))
+    pos.rows = [{"updnLine": "0", "statnId": "1002000234", "statnNm": "신도림", "trainNo": "2104", "trainSttus": "1",
+                 "recptnDt": "2026-12-09 08:16:00"}]
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 20, 10))
+    assert session(store).state is State.DEPARTING  # 아직 출발 증거가 없다
+    pos.rows = [{"updnLine": "0", "statnId": "1002000232", "statnNm": "구로디지털단지", "trainNo": "2104", "trainSttus": "1",
+                 "recptnDt": "2026-12-09 08:20:00"}]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    texts = msgr.texts(USER)
+    boarded = [t for t in texts if "탄 걸로 볼게요" in t][0]
+    assert "첫 알림 08:22" in boarded  # 2차(신대방 도착)
+    assert not any("2정거장 뒤 신림" in t for t in texts)
+    assert "🔔 다음 역이 신림이에요. 내릴 준비하세요" in texts
+
+
+async def test_three_stop_second_leg_has_only_get_off_alert(xenv):
+    # 2구간 신림 → 서원 → 서울대벤처타운 → 관악산(3정거장): 1차(서원)는 타자마자라 보내지 않는다
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
     leg2 = {**ROUTE_X["leg2"], "alight_cd": "4409", "stations": [{"cd": f"4{fr}", "name": SL_NAMES[fr]} for fr in (406, 407, 408, 409)]}
     store.save_route(USER, {**ROUTE_X, "leg2": leg2})
     clock.set(kst(2026, 12, 9, 8, 5))
     await eng.on_text(USER, "나가요")
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 30, 15))
-    assert session(store).state is State.TRANSFERRING
-    clock.set(kst(2026, 12, 9, 8, 32, 30))
-    await eng.on_text(USER, "탔어요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 37))
     texts = msgr.texts(USER)
-    boarded2 = [t for t in texts if t.startswith("✅ 탑승 확인 · 08:30")][0]
-    assert "첫 알림 08:34" in boarded2
+    boarded2 = [t for t in texts if t.startswith("✅ 08:30")][0]
+    assert "첫 알림 08:34" in boarded2  # 서울대벤처타운 도착
     assert not any("2정거장 뒤 관악산" in t for t in texts)
-    assert "🔔 다음 역이 관악산이에요. 내릴 준비하세요" in texts and texts[-1] == M.END
-
-
-async def test_three_stop_second_leg_alerts_two_before(xenv):
-    eng, store, msgr, clock, pos = xenv
-    pos.fail = True
-    leg2 = {**ROUTE_X["leg2"], "alight_cd": "4409", "stations": [{"cd": f"4{fr}", "name": SL_NAMES[fr]} for fr in (406, 407, 408, 409)]}
-    store.save_route(USER, {**ROUTE_X, "leg2": leg2})
-    clock.set(kst(2026, 12, 9, 8, 5))
-    await eng.on_text(USER, "나가요")
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 37))
-    texts = msgr.texts(USER)
-    assert "🔔 서원이에요. 2정거장 뒤 관악산에서 내려요 (08:35 도착 예정 · 시간표 기준)" in texts
     assert "🔔 다음 역이 관악산이에요. 내릴 준비하세요" in texts and texts[-1] == M.END
 
 
