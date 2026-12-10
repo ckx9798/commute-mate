@@ -16,6 +16,24 @@ def test_countdown_run_states_assumption():
     assert "계속 걸어오셨다면" in t and "못 타면 다음 08:16" in t and "+40초" in t
 
 
+def test_countdown_after_walk_time_used_up_does_not_say_walk_1min():
+    # 걷는 시간이 다 지났으면 "걸어서 1분"·"계속 걸어오셨다면" 대신 역에 닿았을 때 할 일을 말한다
+    t = M.countdown(Judgment.RUN, now=H(8, 51, 45), target_arr=H(8, 54), next_arr=H(8, 58), rem_walk=60, basis="tt",
+                    delay=0, arrived=True)
+    lines = t.split("\n")
+    assert lines[0] == "🏃 아직 승강장이 아니면 뛰세요"
+    assert lines[1] == "08:54 열차까지 2분 (걸어왔다면 지금쯤 역 도착)"
+    calm = M.countdown(Judgment.CALM, now=H(8, 51, 45), target_arr=H(8, 54), next_arr=None, rem_walk=60, basis="tt",
+                       delay=0, arrived=True)
+    assert calm.split("\n")[0] == "🚶 천천히 가도 돼요"
+
+
+def test_countdown_train_within_a_minute_says_soon():
+    t = M.countdown(Judgment.CALM, now=H(8, 53, 30), target_arr=H(8, 54), next_arr=None, rem_walk=60, basis="tt",
+                    delay=0, arrived=True)
+    assert t.split("\n")[1] == "08:54 열차 곧 와요 (걸어왔다면 지금쯤 역 도착)"
+
+
 def test_end_message_is_exact():
     assert M.END == "하차알림을 종료합니다."
 

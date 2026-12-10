@@ -85,6 +85,7 @@ _HEAD = {
     Judgment.HURRY: "🚶‍♂️ 서둘러요",
     Judgment.RUN: "🏃 계속 걸어오셨다면 뛰면 가능해요",
 }
+_HEAD_ARRIVED = {Judgment.RUN: "🏃 아직 승강장이 아니면 뛰세요"}
 
 
 def countdown(
@@ -97,9 +98,14 @@ def countdown(
     delay: int,
     run_opt_arr: int | None = None,
     fast: tuple[str, str, str] | None = None,
+    arrived: bool = False,
 ) -> str:
-    """fast=(환승역, 갈아탈 호선, 빠른 환승 "칸-문"). 승차역에서 그 칸에 타야 하므로 출발 안내에 싣는다."""
-    lines = [_HEAD[judgment], f"{hhmm(target_arr)} 열차까지 {_mins(target_arr - now)}분 (걸어서 {_mins(rem_walk)}분)"]
+    """fast=(환승역, 갈아탈 호선, 빠른 환승 "칸-문"). 승차역에서 그 칸에 타야 하므로 출발 안내에 싣는다.
+    arrived: 걷는 시간을 다 썼다(계속 걸었다면 역에 닿았다). 판정은 그대로 두고 문구만 그 상황에 맞춘다."""
+    head = _HEAD_ARRIVED.get(judgment, _HEAD[judgment]) if arrived else _HEAD[judgment]
+    when = "곧 와요" if target_arr - now < 60 else f"까지 {_mins(target_arr - now)}분"
+    walk = "걸어왔다면 지금쯤 역 도착" if arrived else f"걸어서 {_mins(rem_walk)}분"
+    lines = [head, f"{hhmm(target_arr)} 열차{' ' if when == '곧 와요' else ''}{when} ({walk})"]
     if run_opt_arr is not None:
         lines.append(f"뛰면 {hhmm(run_opt_arr)}도 가능해요 (타면 [탔어요])")
     if next_arr is not None:

@@ -518,7 +518,7 @@ class Engine:
         delay = self._delay(ctx, ctx.by_key[target.key], now)[0]
         text = M.countdown(
             jd, now, target.board_expected, nxt.board_expected if nxt else None, rem_walk, target.basis, delay,
-            run_opt.board_expected if run_opt else None, self._fast(ctx),
+            run_opt.board_expected if run_opt else None, self._fast(ctx), arrived=frac >= 1,
         )
         prev_jd = Judgment(s.target_judgment) if s.target_judgment else None
         changed_target = target.key != s.target_key
