@@ -28,14 +28,36 @@ def alight_eta(expected_alight_arrival: int) -> int:
     return expected_alight_arrival - SAFETY_S
 
 
-def alight_slots(eta: int) -> list[AlertSlot]:
+FALLBACK_STATION_S = 120  # 시간표에 역 시각이 없을 때 역 사이를 이만큼으로 본다
+
+
+def alight_slots(arrs: list[int], eta: int, reached: int = -1, now: int = 0) -> list[AlertSlot]:
+    """하차 알림 두 개. arrs = 탄 열차의 경로 역마다 예상 도착 시각(승차역 … 하차역, 지연 반영).
+
+    1차: 하차역 2정거장 전 역에 닿을 때("삼각지예요. 2정거장 뒤 공덕에서 …"). 그 역이 승차역이면(2정거장 이하) 없다.
+    2차: 바로 앞 역에 닿을 때("다음 역이 공덕이에요"). 반복하지 않는다.
+    실시간 위치는 실제보다 1~2분 늦게 기록되므로 관측을 기다리지 않고 예상 시각에 보낸다. 다만 열차가 예상보다
+    먼저 그 역에 닿은 것이 보이면(reached = 닿은 것이 보인 가장 먼 역의 인덱스) 그 슬롯은 지금(now) 보낸다.
+    마감은 eta + 60초.
+    """
     d = eta + ALIGHT_DEADLINE_AFTER_ETA_S
-    return [
-        AlertSlot("alight1", 1, eta - 300, d),
-        AlertSlot("alight2", 1, eta - 150, d),
-        AlertSlot("alight2", 2, eta - 120, d),
-        AlertSlot("alight2", 3, eta - 90, d),
-    ]
+    last = len(arrs) - 1
+    out = []
+    for kind, i, first in (("alight1", last - 2, 1), ("alight2", last - 1, 0)):
+        if i < first:
+            continue
+        at = arrs[i] if arrs[i] > 0 else eta - (last - i) * FALLBACK_STATION_S
+        out.append(AlertSlot(kind, 1, min(at, now) if reached >= i else at, d))
+    return out
+
+
+def reached_index(path: list[str], statn_cd: str | None, status: int | None) -> int:
+    """실시간 관측으로 열차가 닿았다고 볼 수 있는 가장 먼 역의 인덱스. 없으면 -1.
+    상태 0·1·2(진입·도착·출발)는 그 역, 3(전역출발: 앞 역을 떠나 그 역으로 가는 중)은 앞 역까지."""
+    if statn_cd not in path:
+        return -1
+    i = path.index(statn_cd)  # type: ignore[arg-type]
+    return i - 1 if status == 3 else i
 
 
 def countdown_slots(train_key: str, board_deadline: int) -> list[AlertSlot]:
@@ -57,12 +79,3 @@ def due(
         return None, expired
     send = max(ready, key=lambda s: s.at)
     return send, expired + [s for s in ready if s is not send]
-
-
-def remaining_stations(path: list[str], obs_cd: str | None, expected_arrivals: list[int] | None, now: int) -> int:
-    """하차역까지 남은 구간 수. 관측이 있으면 관측 역 기준, 없으면 예상 도착 시각 기준."""
-    if obs_cd in path:
-        return len(path) - 1 - path.index(obs_cd)  # type: ignore[arg-type]
-    if expected_arrivals:
-        return sum(1 for t in expected_arrivals[1:] if t > now)
-    return len(path) - 1

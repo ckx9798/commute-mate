@@ -22,7 +22,7 @@ from commute_mate.store import Store
 WEEKDAYS = "월화수목금토일"
 KIND_KO = {
     "ping": "출근 알림", "reping": "출근 알림 다시 물어봄", "judge": "출발 판정", "boarded": "탑승 확인",
-    "xfer": "환승 안내", "alight1": "하차 1차 알림", "alight2": "하차 2차 알림", "end": "하차 알림 종료",
+    "xfer": "환승 안내", "alight1": "하차 1차 알림(2정거장 전)", "alight2": "하차 2차 알림(앞 역)", "end": "하차 알림 종료",
     "giveup": "안내 중단", "noctx": "열차 정보 못 받음", "notrain": "탈 수 있는 열차 없음", "choose": "어느 열차 탔는지 물어봄",
     "platform": "열차가 승강장에 들어옴",
 }

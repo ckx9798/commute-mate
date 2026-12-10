@@ -27,7 +27,7 @@ from commute_mate.clock import Clock, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import SEVERITY, TOLERANCE_S, Judgment, TrainETA, judge, plan_departure
 from commute_mate.domain.onboarding import MAX_HOME_M, walk_run_from_distance
-from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, remaining_stations
+from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, reached_index
 from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
 from commute_mate.domain.stations import LOOP_LINES, Station
 from commute_mate.domain.timetable import Candidate, TrainStop, candidates, stop_for, week_tag
@@ -562,19 +562,17 @@ class Engine:
             return s
         s2 = replace(s2, earlier_key=None)
         self.store.save_session(s2)
-        d, basis = self._delay(ctx, c, now)
-        eta = alight_eta(c.alight_arr + d)
+        eta, slots, d, basis = self._alight_plan(ctx, c, now)
         note = None
         lr2 = ctx.route.get("leg2")
         if s2.leg == 0 and lr2:
             note = (M.line_label(lr2["line"]), lr2["stations"][-1]["name"], await self._leg2_eta(s2.chat_id, ctx.sdate, c.alight_arr + d, now))
-        # 탑승 처리 때 이미 1차 알림 시각이면(짧은 구간·늦은 탑승) 1차는 건너뛴다. 탑승 답장이 도착 예정을 알려 준다
-        skip_first = eta - 300 <= now
-        if skip_first:
+        # 탑승 처리 때 이미 1차 알림 시각이면(늦은 탑승) 1차는 건너뛴다. 탑승 답장이 도착 예정을 알려 준다
+        if slots[0].kind == "alight1" and slots[0].at <= now:
             self.store.expire(s2.id, s2.version, "alight1", 1)
+            slots = slots[1:]
         text = M.boarded(
-            mode, self._board_exp(ctx, c, now), c.train_no, ctx.names[ctx.path[-1]], eta, max(eta - (150 if skip_first else 300), now), basis, d,
-            transfer=note,
+            mode, self._board_exp(ctx, c, now), c.train_no, ctx.names[ctx.path[-1]], eta, max(slots[0].at, now), basis, d, transfer=note,
         )
         await self._send(s2, "boarded", 1, text, M.boarded_buttons(s2.id, s2.version))
         self.store.log_event(s2.id, "boarded", {"mode": mode, "train": c.key})
@@ -628,15 +626,27 @@ class Engine:
             ctx.last_text = text
         self.store.save_session(replace(s, target_key=target.key))
 
+    def _alight_plan(self, ctx: Ctx, c: Candidate, now: int) -> tuple[int, list[AlertSlot], int, str]:
+        """탄 열차의 (하차 ETA, 하차 알림 슬롯, 지연, 근거). 슬롯은 경로 역마다 예상 도착(시간표 + 지연)에서,
+        열차가 예상보다 먼저 닿은 것이 실시간으로 보이면 그 역 슬롯을 지금으로 당긴다."""
+        d, basis = self._delay(ctx, c, now)
+        eta = alight_eta(c.alight_arr + d)
+        arrs = []
+        for cd in ctx.path:
+            st = stop_for(ctx.schedules.get(cd, []), c.train_no, c.board_dep)
+            t = (st.arr if st.arr is not None else st.dep) if st else None
+            arrs.append(t + d if t else 0)
+        obs = ctx.model.last_seen(c.train_no)
+        fresh = obs is not None and obs.statn_cd in ctx.path and now - obs.at <= 180
+        reached = reached_index(ctx.path, obs.statn_cd, obs.status) if fresh else -1  # type: ignore[union-attr]
+        return eta, alight_slots(arrs, eta, reached, now), d, basis
+
     async def _tick_riding(self, s: Session, ctx: Ctx, now: int) -> None:
         c = ctx.by_key.get(s.train_key or "")
         if c is None:
             return
-        d, basis = self._delay(ctx, c, now)
-        eta = alight_eta(c.alight_arr + d)
-        slots = alight_slots(eta)
+        eta, slots, d, basis = self._alight_plan(ctx, c, now)
         xfer_line = M.line_label(ctx.route["leg2"]["line"]) if s.leg == 0 and ctx.route.get("leg2") else None
-        fast = ctx.route["leg2"].get("fast_xfer") if xfer_line else None
         if ctx.model.arrived(c.train_no, ctx.path[-1]) or now > eta + 60:
             done = self.store.done_set(s.id, s.version)
             for sl in slots:
@@ -655,25 +665,17 @@ class Engine:
             self.store.save_session(s2)
             await self._send(s2, "end", 1, M.END)
             return
-        skip = {"alight2"} if s.acked else set()
-        send, expire = due(now, slots, self._done(s, slots), skip)
+        send, expire = due(now, slots, self._done(s, slots))
         for e in expire:
             self.store.expire(s.id, s.version, e.kind, e.seq)
         if not send:
             return
-        obs = ctx.model.last_seen(c.train_no)
-        obs_cd = obs.statn_cd if obs and obs.statn_cd in ctx.path and now - obs.at <= 180 else None
-        arrs = []
-        for cd in ctx.path:
-            st = stop_for(ctx.schedules.get(cd, []), c.train_no, c.board_dep)
-            arrs.append(((st.arr if st.arr is not None else st.dep) or 0) + d if st else 0)
-        remaining = remaining_stations(ctx.path, obs_cd, arrs, now)
         alight = ctx.names[ctx.path[-1]]
         if send.kind == "alight1":
-            text, buttons = M.alight1(alight, remaining, eta, basis, d, transfer=xfer_line, fast=fast), None
+            text = M.alight1(alight, ctx.names[ctx.path[-3]], eta, basis, d, transfer=xfer_line)
         else:
-            text, buttons = M.alight2(alight, remaining, eta, now, transfer=xfer_line, fast=fast), M.ack_buttons(s.id, s.version)
-        await self._send(s, send.kind, send.seq, text, buttons, resend_unknown=True)
+            text = M.alight2(alight, transfer=xfer_line)
+        await self._send(s, send.kind, send.seq, text, None, resend_unknown=True)
         if send.kind == "alight2" and s.state is State.RIDING:
             s2, _ = apply(s, Ev.ALIGHT_PHASE, now)
             self.store.save_session(s2)

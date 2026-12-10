@@ -159,19 +159,16 @@ def boarded_buttons(sid: int, version: int) -> list:
     return [[("다른 열차 탔어요", cb(sid, version, "other"))], [("오늘 그만", cb(sid, version, "cancel"))]]
 
 
-def _fast_tail(fast: str | None) -> str:
-    return f" · 빠른 환승 {fast}" if fast else ""
+def alight1(alight: str, at_station: str, eta: int, basis: str, delay: int, transfer: str | None = None) -> str:
+    """하차역 2정거장 전 역에 닿을 때. 빠른 환승은 싣지 않는다(타기 전 출발 안내에 있다)."""
+    todo = f"{_euro(transfer)} 갈아타요" if transfer else "내려요"
+    return f"🔔 {_ieyo(at_station)}. 2정거장 뒤 {alight}에서 {todo} ({hhmm(eta)} 도착 예정 · {basis_label(basis, delay)})"
 
 
-def alight1(alight: str, remaining: int, eta: int, basis: str, delay: int, transfer: str | None = None, fast: str | None = None) -> str:
-    tail = f" {_euro(transfer)} 갈아탈 역이에요{_fast_tail(fast)}." if transfer else ""
-    return f"🔔 곧 {_ieyo(alight)}. {remaining}정거장 남았어요 ({hhmm(eta)} 도착 예정 · {basis_label(basis, delay)}){tail}"
-
-
-def alight2(alight: str, remaining: int, eta: int, now: int, transfer: str | None = None, fast: str | None = None) -> str:
-    where = "다음 역이" if remaining <= 1 else f"{remaining}정거장 뒤가"
-    todo = f"{_euro(transfer)} 갈아탈 준비하세요{_fast_tail(fast)}" if transfer else "내릴 준비하세요"
-    return f"🔔 {where} {_ieyo(alight)}. {todo} (약 {max(1, _mins(eta - now))}분)"
+def alight2(alight: str, transfer: str | None = None) -> str:
+    """바로 앞 역에 닿을 때. 한 번만 보낸다."""
+    todo = f"{_euro(transfer)} 갈아탈 준비하세요" if transfer else "내릴 준비하세요"
+    return f"🔔 다음 역이 {_ieyo(alight)}. {todo}"
 
 
 def transfer(
@@ -183,10 +180,6 @@ def transfer(
     lines.append(basis_label(basis, delay))
     lines.append("다른 열차를 타면 [탔어요]를 눌러 주세요")
     return "\n".join(lines)
-
-
-def ack_buttons(sid: int, version: int) -> list:
-    return [[("확인", cb(sid, version, "ack"))]]
 
 
 SKIPPED = "오늘은 쉴게요. 내일 봬요."

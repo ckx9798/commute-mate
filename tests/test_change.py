@@ -74,7 +74,7 @@ async def test_stop_then_undo_resumes_alerts(env):
     await eng.change(USER, "undo")
     assert session(store).state is State.RIDING
     await run_until(eng, clock, kst(2026, 12, 9, 8, 21))
-    assert sum(t.startswith("🔔 곧 신림") for t in msgr.texts(USER)) >= 1
+    assert sum("2정거장 뒤 신림" in t for t in msgr.texts(USER)) >= 1
 
 
 async def test_not_boarded_returns_to_countdown(env):
@@ -131,15 +131,15 @@ async def test_change_after_arrival_says_done(env):
 async def test_past_alerts_not_resent_after_undo(env):
     eng, store, msgr, clock, pos = env
     await riding_2103(env)
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 15))
-    assert sum(t.startswith("🔔 곧 신림") for t in msgr.texts(USER)) == 1  # 2103 하차 1차(08:14:30)
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 16, 15))
+    assert sum("2정거장 뒤 신림" in t for t in msgr.texts(USER)) == 1  # 2103 하차 1차(구로디지털단지 08:16)
     assert (await eng.change(USER, "boarded", "next")).ok
     assert session(store).train_key.startswith("2104@")
-    clock.set(kst(2026, 12, 9, 8, 15, 30))
+    clock.set(kst(2026, 12, 9, 8, 16, 30))
     assert (await eng.change(USER, "undo")).ok
     assert session(store).train_key.startswith("2103@")
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 18))
-    assert sum(t.startswith("🔔 곧 신림") for t in msgr.texts(USER)) == 1
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 17, 45))
+    assert sum("2정거장 뒤 신림" in t for t in msgr.texts(USER)) == 1
 
 
 # ---- 오늘 출발 시각 ----

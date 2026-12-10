@@ -28,11 +28,12 @@ def test_callback_roundtrip():
     assert M.parse_cb("garbage") is None
 
 
-def test_alight_messages():
-    a1 = M.alight1("강남", remaining=3, eta=H(8, 36), basis="rt1", delay=60)
-    assert "곧 강남" in a1 and "3정거장" in a1 and "08:36" in a1
-    a2 = M.alight2("강남", remaining=1, eta=H(8, 36), now=H(8, 33, 30))
-    assert "내릴 준비" in a2 and "강남" in a2
+def test_alight_messages_name_the_station_two_before_and_next():
+    """12/10 실사용: 30초 간격 반복이 같은 문장으로 와서 두 번 온 것처럼 보였다 → 역 기준 두 번."""
+    assert M.alight1("여의도", "마포", eta=H(9, 43, 40), basis="rt1", delay=60) == (
+        "🔔 마포예요. 2정거장 뒤 여의도에서 내려요 (09:43 도착 예정 · 실시간 반영(+1분))"
+    )
+    assert M.alight2("여의도") == "🔔 다음 역이 여의도예요. 내릴 준비하세요"
 
 
 def test_countdown_offers_earlier_run_option():
@@ -68,7 +69,7 @@ def test_all_button_data_fit_telegram_limit():
     many = [_Choice(f"S{9000 + i}@{90000 + i}", H(8, i), 600) for i in range(4)]
     groups = [
         M.ping(sid, ver, "서울대벤처타운")[1], M.reping(sid, ver)[1], M.countdown_buttons(sid, ver), M.boarded_buttons(sid, ver),
-        M.ack_buttons(sid, ver), M.undo_buttons(sid, ver), M.choose(sid, ver, many)[1],
+        M.undo_buttons(sid, ver), M.choose(sid, ver, many)[1],
     ]
     for buttons in groups:
         for row in buttons:
@@ -77,25 +78,17 @@ def test_all_button_data_fit_telegram_limit():
 
 
 def test_station_particle_follows_last_syllable():
-    assert "곧 여의도예요" in M.alight1("여의도", remaining=3, eta=H(8, 50), basis="tt", delay=0)
-    assert "다음 역이 여의도예요" in M.alight2("여의도", remaining=1, eta=H(8, 50), now=H(8, 48))
-    assert "곧 공덕이에요" in M.alight1("공덕", remaining=3, eta=H(8, 40), basis="tt", delay=0)
+    assert M.alight1("공덕", "삼각지", eta=H(9, 32, 30), basis="tt", delay=0).startswith("🔔 삼각지예요. 2정거장 뒤 공덕에서")
+    assert M.alight1("여의도", "여의나루", eta=H(9, 43, 40), basis="tt", delay=0).startswith("🔔 여의나루예요.")
+    assert M.alight2("공덕").startswith("🔔 다음 역이 공덕이에요.")
 
 
-def test_transfer_station_alerts_say_transfer_not_alight():
-    a1 = M.alight1("공덕", remaining=3, eta=H(8, 40), basis="tt", delay=0, transfer="5호선")
-    assert "5호선" in a1 and "갈아탈" in a1
-    a2 = M.alight2("공덕", remaining=1, eta=H(8, 40), now=H(8, 38), transfer="5호선")
-    assert "5호선으로 갈아탈 준비" in a2 and "내릴 준비" not in a2
-
-
-def test_transfer_alerts_carry_fast_transfer():
-    a1 = M.alight1("공덕", remaining=3, eta=H(8, 40), basis="tt", delay=0, transfer="5호선", fast="1-1")
-    assert "5호선으로 갈아탈 역이에요 · 빠른 환승 1-1." in a1
-    a2 = M.alight2("공덕", remaining=2, eta=H(8, 40), now=H(8, 38), transfer="5호선", fast="1-1")
-    assert "5호선으로 갈아탈 준비하세요 · 빠른 환승 1-1 (약 2분)" in a2
-    assert "빠른 환승" not in M.alight1("공덕", 3, H(8, 40), "tt", 0, transfer="5호선")
-    assert "5호선으로 갈아탈 역이에요." in M.alight1("공덕", 3, H(8, 40), "tt", 0, transfer="5호선")
+def test_transfer_station_alerts_say_transfer_without_fast_transfer():
+    # 빠른 환승은 타기 전(출발 안내)에만 싣는다. 하차 알림에는 넣지 않는다(사용자 결정 12/10)
+    assert M.alight1("공덕", "삼각지", eta=H(9, 32, 30), basis="tt", delay=0, transfer="5호선") == (
+        "🔔 삼각지예요. 2정거장 뒤 공덕에서 5호선으로 갈아타요 (09:32 도착 예정 · 시간표 기준)"
+    )
+    assert M.alight2("공덕", transfer="5호선") == "🔔 다음 역이 공덕이에요. 5호선으로 갈아탈 준비하세요"
 
 
 def test_transfer_guide_names_train_next_and_arrival():
@@ -109,7 +102,8 @@ def test_boarded_first_leg_mentions_transfer_plan():
 
 
 def test_line_particle_ro_after_vowel():
-    assert "공항철도로 갈아탈 준비" in M.alight2("홍대입구", remaining=1, eta=H(8, 40), now=H(8, 38), transfer="공항철도")
+    assert "공항철도로 갈아탈 준비" in M.alight2("홍대입구", transfer="공항철도")
+    assert "공항철도로 갈아타요" in M.alight1("홍대입구", "신촌", eta=H(8, 40), basis="tt", delay=0, transfer="공항철도")
 
 
 def test_countdown_shows_fast_transfer_before_boarding():
