@@ -99,7 +99,7 @@ tests/               pytest (실제 API 응답 샘플은 tests/fixtures)
 
 ## 실행 (Hermes 플러그인)
 
-항상 켜 두는 서버에서 Hermes 게이트웨이가 텔레그램을 받고, 출근 메이트는 그 안에서 돕니다. 지금 서버는 사용자의 맥(launchd)입니다. Windows WSL2로 옮기는 문서는 [docs/windows-server.md](docs/windows-server.md)에 있습니다(보류). 아래는 맥 기준이고, WSL2도 명령은 같습니다(서비스는 systemd). 설정과 데이터는 모두 이 레포 안(`.env`, `data/`)에 있습니다.
+항상 켜 두는 서버에서 Hermes 게이트웨이가 텔레그램을 받고, 출근 메이트는 그 안에서 돕니다. 지금 서버는 AWS Lightsail 서울(Ubuntu 24.04, 1GB, systemd 사용자 서비스, 2026-12-11부터)입니다. 맥은 개발용입니다. 아래 명령은 맥과 리눅스가 같습니다(서비스만 launchd / systemd). 설정과 데이터는 모두 이 레포 안(`.env`, `data/`)에 있습니다.
 
 ### 1. 설정
 
@@ -110,6 +110,11 @@ cp .env.example .env    # SEOUL_GENERAL_KEY, SEOUL_REALTIME_KEY 입력
 - 허용 chat_id(`ALLOWED_CHAT_IDS`)와 오류 알림 받을 chat(`DEV_CHAT_ID`)을 비워 두면 Hermes의 `TELEGRAM_ALLOWED_USERS`를 씁니다.
 - 레포 `.env`에 없는 값은 `~/.hermes/.env`에서 찾습니다. 프로세스 환경변수(`COMMUTE_*`)가 있으면 그 값이 가장 우선합니다.
 - 봇 토큰은 Hermes 것을 씁니다. `.env`의 `TELEGRAM_BOT_TOKEN`은 단독 실행에만 씁니다.
+- **초대 링크 가입**: `.env`에 `INVITE_CODE`를 넣으면 `t.me/<봇이름>?start=<코드>` 링크를 연 사람은 누구나 가입합니다.
+  - 가입자는 출근 기능(등록, 알림, 버튼, `나가요`·`탔어요`·`집 위치`)만 씁니다. 그 밖의 문장에는 도움말로 답합니다. AI 대화와 도구는 허용 목록 사람만 씁니다(Hermes는 서버에서 명령을 실행할 수 있어서).
+  - 인원 상한은 `MAX_MEMBERS`(기본 10)입니다. 실시간 위치 조회 하루 900건을 모두가 나눠 씁니다.
+  - 코드 없이 `/start`를 보낸 사람에게는 10분에 한 번 "초대 링크로만 가입할 수 있어요"라고 답합니다. 가입·탈퇴·거절은 개발자 chat에 알립니다.
+  - `/leave`를 보내면 탈퇴하고, 경로와 출근 기록을 지웁니다. 코드를 바꾸면 그 뒤로는 새 링크로만 가입합니다(이미 가입한 사람은 그대로).
 
 ### 2. 설치와 실행
 

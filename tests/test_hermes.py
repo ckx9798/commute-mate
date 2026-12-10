@@ -364,3 +364,14 @@ def test_change_for_tool_timeout_does_not_cancel(loop_thread):
     assert out["ok"] is False and out.get("pending") is True and "다시" in out["error"]
     time.sleep(0.5)
     assert eng.done  # 취소되지 않고 끝까지 처리됐다
+
+
+def test_config_invite_code_and_member_cap(tmp_path):
+    (tmp_path / ".env").write_text("ALLOWED_CHAT_IDS=7\nINVITE_CODE=abc\nMAX_MEMBERS=3\n", encoding="utf-8")
+    cfg = PluginConfig.load({}, tmp_path / "nohome", tmp_path)
+    assert cfg.invite_code == "abc" and cfg.max_members == 3
+    cfg = PluginConfig.load({"COMMUTE_INVITE_CODE": "zz"}, tmp_path / "nohome", tmp_path)
+    assert cfg.invite_code == "zz"
+    (tmp_path / ".env").write_text("ALLOWED_CHAT_IDS=7\n", encoding="utf-8")
+    cfg = PluginConfig.load({}, tmp_path / "nohome", tmp_path)
+    assert cfg.invite_code is None and cfg.max_members == 10

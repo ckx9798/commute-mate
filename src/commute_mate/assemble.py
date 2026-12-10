@@ -19,6 +19,8 @@ def build_engine(
     allowed: set[int],
     dev_chat_id: int | None,
     clock: Clock | None = None,
+    invite_code: str | None = None,
+    max_members: int = 10,
 ) -> Engine:
     store = Store(db_path)
     client = SeoulClient(general_key, realtime_key)
@@ -31,5 +33,5 @@ def build_engine(
         timetables,
         client if realtime_key else None,
         directory,
-        EngineConfig(allowed=allowed, dev_chat_id=dev_chat_id),
+        EngineConfig(allowed=allowed, dev_chat_id=dev_chat_id, invite_code=invite_code, max_members=max_members),
     )

@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS observations (
 CREATE TABLE IF NOT EXISTS events (ts TEXT, session_id INTEGER, type TEXT, payload TEXT);
 CREATE TABLE IF NOT EXISTS api_calls (ts TEXT, date TEXT, api TEXT, ok INTEGER, error TEXT);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS members (chat_id INTEGER PRIMARY KEY, joined_at TEXT);
 CREATE INDEX IF NOT EXISTS api_calls_date ON api_calls(date);
 """
 
@@ -70,6 +71,34 @@ class Store:
 
     def clear_onboarding(self, chat_id: int) -> None:
         self.db.execute("DELETE FROM onboarding WHERE chat_id=?", (chat_id,))
+
+    # ---- members (초대 링크로 가입한 사람) ----
+    def add_member(self, chat_id: int) -> bool:
+        """새로 가입했으면 True, 이미 가입돼 있으면 False."""
+        return self.db.execute("INSERT OR IGNORE INTO members VALUES (?,?)", (chat_id, _utc())).rowcount == 1
+
+    def is_member(self, chat_id: int) -> bool:
+        return self.db.execute("SELECT 1 FROM members WHERE chat_id=?", (chat_id,)).fetchone() is not None
+
+    def member_count(self) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM members").fetchone()[0]
+
+    def delete_user(self, chat_id: int) -> None:
+        """탈퇴: 가입, 경로, 등록 중인 값, 출근 기록(세션과 그 발송·이벤트), 집 위치 대기를 지운다."""
+        self.db.execute("BEGIN")
+        try:
+            sids = [r[0] for r in self.db.execute("SELECT id FROM sessions WHERE chat_id=?", (chat_id,))]
+            for sid in sids:
+                self.db.execute("DELETE FROM outbox WHERE session_id=?", (sid,))
+                self.db.execute("DELETE FROM events WHERE session_id=?", (sid,))
+            self.db.execute("DELETE FROM sessions WHERE chat_id=?", (chat_id,))
+            for table in ("members", "routes", "onboarding"):
+                self.db.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))
+            self.db.execute("DELETE FROM kv WHERE k=?", (f"home_loc:{chat_id}",))
+            self.db.execute("COMMIT")
+        except Exception:
+            self.db.execute("ROLLBACK")
+            raise
 
     # ---- sessions ----
     @staticmethod

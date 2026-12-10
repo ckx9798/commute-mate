@@ -20,6 +20,8 @@
   허용 chat: COMMUTE_ALLOWED_CHAT_IDS → 레포 .env의 ALLOWED_CHAT_IDS → Hermes의 TELEGRAM_ALLOWED_USERS
   개발자 chat: COMMUTE_DEV_CHAT_ID → 레포 .env의 DEV_CHAT_ID → 허용 목록의 첫 번째
   DB·잠금: COMMUTE_DB_PATH, COMMUTE_LOCK_PATH(기본: 레포의 data/commute.db, data/bot.lock)
+  초대 링크 가입: COMMUTE_INVITE_CODE → 레포 .env의 INVITE_CODE(없으면 가입 없음), 인원 상한 MAX_MEMBERS(기본 10)
+    가입자는 출근 기능만 쓴다. 가입자의 문장은 엔진이 전부 받고, Hermes(LLM)와 도구는 허용 목록 사람만 쓴다.
   봇 토큰은 Hermes 것을 쓴다(레포 .env의 TELEGRAM_BOT_TOKEN은 단독 실행용).
 """
 
@@ -82,6 +84,8 @@ class PluginConfig:
     dev_chat_id: int | None
     db_path: str
     lock_path: str
+    invite_code: str | None = None
+    max_members: int = 10
 
     @classmethod
     def load(cls, environ: dict[str, str], home: Path, repo: Path) -> "PluginConfig":
@@ -98,6 +102,8 @@ class PluginConfig:
             dev_chat_id=dev[0] if dev else (allowed[0] if allowed else None),
             db_path=env.get("COMMUTE_DB_PATH") or str(data / "commute.db"),
             lock_path=env.get("COMMUTE_LOCK_PATH") or str(data / "bot.lock"),
+            invite_code=env.get("COMMUTE_INVITE_CODE") or env.get("INVITE_CODE") or None,
+            max_members=int(m) if (m := env.get("COMMUTE_MAX_MEMBERS") or env.get("MAX_MEMBERS") or "").isdigit() else 10,
         )
 
     @property
@@ -195,6 +201,8 @@ class CommutePlugin:
                 messenger=self.messenger,
                 allowed=self.cfg.allowed,
                 dev_chat_id=self.cfg.dev_chat_id,
+                invite_code=self.cfg.invite_code,
+                max_members=self.cfg.max_members,
             )
         return True
 

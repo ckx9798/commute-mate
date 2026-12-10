@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
@@ -42,6 +43,7 @@ GO_WORDS = {"나가요", "나가", "/go"}
 BOARD_WORDS = {"탔어", "탔어요", "/ride"}
 HOME_WORDS = {"집 위치", "집위치", "/home"}
 HOME_WAIT_S = 30 * 60  # "집 위치" 뒤 이만큼 위치를 기다린다. 그 밖의 위치는 Hermes(LLM)로 간다
+STRANGER_REPLY_S = 10 * 60  # 가입 안 된 사람에게 다시 답하기까지
 RESENDABLE_PREFIXES = ("alight", "cd:")
 UPSTREAM_N = 8
 DEPART_GIVEUP_S = 40 * 60
@@ -77,6 +79,8 @@ class EngineConfig:
     ping_lead_s: int = 15 * 60
     margin_s: int = 60
     budget: int = 900
+    invite_code: str | None = None  # t.me/봇?start=코드 로 들어오면 가입. 없으면 허용 목록 사람만 쓴다
+    max_members: int = 10  # 가입 인원 상한(허용 목록 사람은 세지 않는다). 실시간 조회 한도를 나눠 쓴다
 
 
 @dataclass
@@ -149,12 +153,17 @@ class Engine:
         self._locks: dict[int, asyncio.Lock] = {}
         self._resent: set[tuple] = set()
         self._dev_last: dict[str, datetime] = {}
+        self._stranger_at: dict[int, datetime] = {}  # 가입 안 된 사람에게 마지막으로 답한 때
 
     # ------------------------------------------------------------------ 공통
     def _now(self) -> tuple[date, int]:
         dt = self.clock.now()
         sd = service_date(dt)
         return sd, service_seconds(dt, sd)
+
+    def _ok(self, chat: int) -> bool:
+        """출근 기능을 쓸 수 있는 사람: 설정 파일의 허용 목록, 또는 초대 링크로 가입한 사람."""
+        return chat in self.cfg.allowed or self.store.is_member(chat)
 
     def _lock(self, chat: int) -> asyncio.Lock:
         return self._locks.setdefault(chat, asyncio.Lock())
@@ -372,7 +381,7 @@ class Engine:
     async def minute_check(self) -> None:
         sd, now = self._now()
         for chat, route in self.store.all_routes().items():
-            if chat not in self.cfg.allowed or not self._commute_day(route, sd):
+            if not self._ok(chat) or not self._commute_day(route, sd):
                 continue
             s = self.store.get_session(chat, str(sd))
             dep = s.depart_at if s and s.depart_at is not None else self._depart_s(route)  # 오늘만 바꾼 출발 시각이 우선
@@ -781,7 +790,7 @@ class Engine:
         """chat 잠금을 잡은 채로 부른다."""
         if action not in CHANGE_ACTIONS:
             return ChangeResult(False, M.UNKNOWN_ACTION)
-        if chat not in self.cfg.allowed or self.store.get_route(chat) is None:
+        if not self._ok(chat) or self.store.get_route(chat) is None:
             return ChangeResult(False, M.NO_ROUTE)
         sd, now = self._now()
         s = self.store.get_session(chat, str(sd))
@@ -889,11 +898,12 @@ class Engine:
     # ------------------------------------------------------------------ 사용자 입력
     async def on_text(self, chat: int, text: str, sent_at: datetime | None = None) -> None:
         t = (text or "").strip()
-        if chat not in self.cfg.allowed:
-            if t.startswith("/start"):
-                await self._dev(f"stranger:{chat}", f"허용 목록 밖에서 /start: chat_id={chat}", every_s=8 * 3600)
+        if not self._ok(chat) and not (t.startswith("/start") and await self._join(chat, t)):
             return
         sd, now = self._now()
+        if t == "/leave":
+            await self._leave(chat, sd)
+            return
         if t.startswith("/start"):
             s = self.store.get_session(chat, str(sd))
             if s and s.state in (State.RIDING, State.ALIGHTING, State.TRANSFERRING):
@@ -941,12 +951,15 @@ class Engine:
     def claims_text(self, chat: int, text: str) -> bool:
         """이 문장을 엔진이 처리하는지 store만 읽고 판단한다(동기). Hermes 플러그인이 LLM으로 넘길지 정할 때 쓴다.
 
-        on_text가 실제로 무언가를 하는 분기와 같은 결과를 낸다. 도움말로 답하는 마지막 분기는 처리하지 않는 것으로 본다.
+        on_text가 실제로 무언가를 하는 분기와 같은 결과를 낸다. 허용 목록 사람의 경우 도움말로 답하는 마지막 분기는
+        처리하지 않는 것으로 본다(Hermes LLM으로). 가입자는 LLM을 쓰지 않으므로 모든 문장을 엔진이 받는다.
         """
-        if chat not in self.cfg.allowed:
-            return False
         t = (text or "").strip()
-        if t.startswith("/start") or t in GO_WORDS or t in BOARD_WORDS or t in HOME_WORDS:
+        if not self._ok(chat):
+            return t.startswith("/start") and bool(self.cfg.invite_code)  # 가입 시도만. 나머지는 Hermes가 무시한다
+        if chat not in self.cfg.allowed:
+            return True  # 가입자에게는 AI 대화를 열지 않는다: 엔진이 전부 받고 모르는 말에는 도움말로 답한다
+        if t.startswith("/start") or t == "/leave" or t in GO_WORDS or t in BOARD_WORDS or t in HOME_WORDS:
             return True
         if t in ("/status", "/cmreset") and chat == self.cfg.dev_chat_id:
             return True
@@ -954,9 +967,53 @@ class Engine:
             return True
         return self._onboarding_step(chat) not in (None, "done")
 
+    # ------------------------------------------------------------------ 초대 링크 가입·탈퇴
+    async def _join(self, chat: int, text: str) -> bool:
+        """가입 안 된 사람의 /start. 초대 코드가 맞고 자리가 있으면 가입시키고 True."""
+        code = self.cfg.invite_code
+        given = text.removeprefix("/start").strip()
+        if not code or chat <= 0 or not secrets.compare_digest(given.encode(), code.encode()):  # 그룹(음수 chat)은 가입하지 않는다
+            await self._dev(f"stranger:{chat}", f"허용 목록 밖에서 /start: chat_id={chat}", every_s=8 * 3600)
+            if code:
+                await self._stranger_reply(chat, M.INVITE_ONLY)
+            return False
+        n, cap = self.store.member_count(), self.cfg.max_members
+        if n >= cap:
+            await self._dev(f"full:{chat}", f"가입 자리가 없어 거절({n}/{cap}): chat_id={chat}", every_s=8 * 3600)
+            await self._stranger_reply(chat, M.FULL)
+            return False
+        self.store.add_member(chat)
+        self.store.log_event(None, "member_join", {"chat": chat})
+        await self._dev(f"join:{chat}", f"새 가입: chat_id={chat} ({n + 1}/{cap})", every_s=0)
+        await self.msgr.send(chat, M.WELCOME)
+        return True
+
+    async def _stranger_reply(self, chat: int, text: str) -> None:
+        """가입 안 된 사람에게는 10분에 한 번만 답한다(링크가 퍼져도 봇이 시끄럽지 않게)."""
+        now = self.clock.now()
+        last = self._stranger_at.get(chat)
+        if last and (now - last).total_seconds() < STRANGER_REPLY_S:
+            return
+        self._stranger_at[chat] = now
+        await self.msgr.send(chat, text)
+
+    async def _leave(self, chat: int, sd: date) -> None:
+        if chat in self.cfg.allowed:
+            await self.msgr.send(chat, M.LEAVE_CONFIG)
+            return
+        async with self._lock(chat):
+            s = self.store.get_session(chat, str(sd))
+            if s and s.state in (State.RIDING, State.ALIGHTING, State.TRANSFERRING):
+                await self.msgr.send(chat, M.LEAVE_RIDING)
+                return
+            self.store.delete_user(chat)
+            self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}
+        await self.msgr.send(chat, M.LEFT)
+        await self._dev(f"leave:{chat}", f"탈퇴: chat_id={chat} ({self.store.member_count()}/{self.cfg.max_members})", every_s=0)
+
     def claims_location(self, chat: int) -> bool:
         """이 위치 메시지를 엔진이 기다리는지(등록의 거리 단계, "집 위치" 뒤 30분). 아니면 Hermes(LLM)로 간다."""
-        if chat not in self.cfg.allowed:
+        if not self._ok(chat):
             return False
         return self._onboarding_step(chat) in LOC_STEPS or self._home_waiting(chat)
 
@@ -969,7 +1026,7 @@ class Engine:
 
     async def on_location(self, chat: int, lat: float, lon: float) -> None:
         """사용자가 보낸 위치(GPS). 기다리던 위치가 아니면 아무것도 하지 않는다. 좌표는 저장하지 않는다."""
-        if chat not in self.cfg.allowed:
+        if not self._ok(chat):
             return
         if self._onboarding_step(chat) in LOC_STEPS:
             await self._onboarding_input(chat, lambda draft: self.onb.location(draft, lat, lon))
@@ -1056,7 +1113,7 @@ class Engine:
                 await self._tick_session(s2, sd, now)
 
     async def on_callback(self, chat: int, data: str) -> str | None:
-        if chat not in self.cfg.allowed:
+        if not self._ok(chat):
             return None
         if data.startswith("ob|"):
             draft = self.store.get_onboarding(chat)
@@ -1184,6 +1241,8 @@ class Engine:
 
     def _status(self, sd: date) -> str:
         lines = [f"운행일 {sd} · 위치 조회 {self.store.api_count(str(sd))}건"]
+        if self.cfg.invite_code:
+            lines.append(f"가입 {self.store.member_count()}/{self.cfg.max_members}")
         for s in self.store.sessions_on(str(sd)):
             lines.append(f"chat {s.chat_id}: {s.state.value} v{s.version} 목표 {s.target_key} 열차 {s.train_key}")
         for chat, route in self.store.all_routes().items():
