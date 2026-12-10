@@ -96,14 +96,28 @@ def countdown(
     basis: str,
     delay: int,
     run_opt_arr: int | None = None,
+    fast: tuple[str, str, str] | None = None,
 ) -> str:
+    """fast=(환승역, 갈아탈 호선, 빠른 환승 "칸-문"). 승차역에서 그 칸에 타야 하므로 출발 안내에 싣는다."""
     lines = [_HEAD[judgment], f"{hhmm(target_arr)} 열차까지 {_mins(target_arr - now)}분 (걸어서 {_mins(rem_walk)}분)"]
     if run_opt_arr is not None:
         lines.append(f"뛰면 {hhmm(run_opt_arr)}도 가능해요 (타면 [탔어요])")
     if next_arr is not None:
         lines.append(f"못 타면 다음 {hhmm(next_arr)}" if judgment is Judgment.RUN else f"다음 {hhmm(next_arr)}")
+    if fast is not None:
+        lines.append(fast_line(fast))
     lines.append(basis_label(basis, delay))
     return "\n".join(lines)
+
+
+def fast_line(fast: tuple[str, str, str]) -> str:
+    station, line2, door = fast
+    return f"빠른 환승 {door} ({station}에서 {line2})"
+
+
+def platform(board_time: int, fast: tuple[str, str, str] | None = None) -> str:
+    text = f"🚇 {hhmm(board_time)} 열차가 들어왔어요. 타면 [탔어요]"
+    return f"{text}\n{fast_line(fast)}" if fast is not None else text
 
 
 def countdown_buttons(sid: int, version: int) -> list:
@@ -116,8 +130,8 @@ def countdown_buttons(sid: int, version: int) -> list:
 NO_TRAIN = "😓 지금 탈 수 있는 열차 정보를 못 찾았어요. 열차를 타면 [탔어요]를 눌러 주세요."
 
 
-def cd_alert(n: int, target_arr: int) -> str:
-    return f"⏱ {hhmm(target_arr)} 열차 {n}분 전"
+def cd_alert(n: int, target_arr: int, station: str) -> str:
+    return f"⏱ {hhmm(target_arr)} 열차가 {n}분 뒤 {station}에 와요"
 
 
 def boarded(
@@ -130,15 +144,13 @@ def boarded(
     basis: str,
     delay: int,
     transfer: tuple[str, str, int | None] | None = None,
-    fast: str | None = None,
 ) -> str:
-    """transfer=(갈아탈 호선, 최종 하차역, 최종 도착 예정 또는 None). fast=빠른 환승 위치("칸-문")."""
+    """transfer=(갈아탈 호선, 최종 하차역, 최종 도착 예정 또는 None). 빠른 환승은 이미 탄 뒤라 싣지 않는다(출발 안내에 있다)."""
     head = f"✅ {hhmm(board_time)} 열차({train_no}호) 탄 걸로 볼게요" if mode == "auto" else f"✅ 탑승 확인 · {hhmm(board_time)} 열차({train_no}호)"
     lines = [head, f"{alight} {hhmm(eta)} 도착 예정 · 첫 알림 {hhmm(first_alert)}"]
     if transfer is not None:
         line2, dest, dest_eta = transfer
-        line = f"{alight}에서 {line2} 갈아타기 → {dest} {hhmm(dest_eta)}쯤 도착" if dest_eta is not None else f"{alight}에서 {line2} 갈아타기 → {dest}"
-        lines.append(line + _fast_tail(fast))
+        lines.append(f"{alight}에서 {line2} 갈아타기 → {dest} {hhmm(dest_eta)}쯤 도착" if dest_eta is not None else f"{alight}에서 {line2} 갈아타기 → {dest}")
     lines.append(basis_label(basis, delay))
     return "\n".join(lines)
 

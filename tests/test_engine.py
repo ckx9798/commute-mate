@@ -165,7 +165,7 @@ async def test_full_morning_without_realtime(env):
 
     await run_until(eng, clock, kst(2026, 12, 9, 8, 15, 30))
     cds = [t for t in msgr.texts(USER) if t.startswith("⏱")]
-    assert cds == ["⏱ 08:16 열차 3분 전", "⏱ 08:16 열차 2분 전", "⏱ 08:16 열차 1분 전"]
+    assert cds == ["⏱ 08:16 열차가 3분 뒤 신도림에 와요", "⏱ 08:16 열차가 2분 뒤 신도림에 와요", "⏱ 08:16 열차가 1분 뒤 신도림에 와요"]
 
     # [탔어요]를 안 눌러도 목표 열차 출발 예정 + 60초가 지나면 자동 탑승
     await run_until(eng, clock, kst(2026, 12, 9, 8, 17, 45))
@@ -748,9 +748,27 @@ async def test_boarded_and_alerts_show_fast_transfer(env):
     await eng.on_callback(USER, cb_for(msgr, "go"))
     await run_until(eng, clock, kst(2026, 12, 9, 8, 24, 15))
     texts = msgr.texts(USER)
+    countdown = [x for x in msgr.sent if "열차까지" in x.text][0]
+    assert "빠른 환승 3-2 (신림에서 신림선)" in countdown.text  # 타기 전에 알아야 그 칸에서 탄다
     boarded = [t for t in texts if t.startswith("✅")][0]
-    assert "신림에서 신림선 갈아타기 → 서울대벤처타운 08:33쯤 도착 · 빠른 환승 3-2" in boarded
+    assert "신림에서 신림선 갈아타기 → 서울대벤처타운 08:33쯤 도착" in boarded and "빠른 환승" not in boarded
     assert any("신림선으로 갈아탈 준비하세요 · 빠른 환승 3-2" in t for t in texts)
     await run_until(eng, clock, kst(2026, 12, 9, 8, 36))
     leg2_boarded = [t for t in msgr.texts(USER) if t.startswith("✅ 08:30")]
     assert leg2_boarded and "빠른 환승" not in leg2_boarded[0]  # 2구간 탑승에는 붙이지 않는다
+
+
+async def test_platform_arrival_is_a_new_message_after_countdown_alerts(env):
+    """12/10 실사용: 승강장 도착을 위쪽 카운트다운 메시지에 고쳐 써서 3·2·1분 알림보다 먼저 온 것처럼 보였다."""
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 5))
+    await eng.on_callback(USER, cb_for(msgr, "go"))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 16, 45))
+    texts = msgr.texts(USER)
+    arrived = [i for i, t in enumerate(texts) if "열차가 들어왔어요" in t]
+    assert len(arrived) == 1 and texts[arrived[0]].startswith("🚇 08:16 열차가 들어왔어요")
+    assert arrived[0] > texts.index("⏱ 08:16 열차가 1분 뒤 신도림에 와요")
+    mine = [x for x in msgr.sent if x.chat_id == USER]
+    assert mine[arrived[0]].buttons[0][0][0] == "탔어요"  # 맨 아래에서 바로 [탔어요]
+    assert not any("들어왔어요" in e for x in msgr.sent for e in x.edits)  # 위쪽 메시지는 고쳐 쓰지 않는다

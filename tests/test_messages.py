@@ -94,8 +94,6 @@ def test_transfer_alerts_carry_fast_transfer():
     assert "5호선으로 갈아탈 역이에요 · 빠른 환승 1-1." in a1
     a2 = M.alight2("공덕", remaining=2, eta=H(8, 40), now=H(8, 38), transfer="5호선", fast="1-1")
     assert "5호선으로 갈아탈 준비하세요 · 빠른 환승 1-1 (약 2분)" in a2
-    b = M.boarded("auto", H(8, 20), "6332", "공덕", H(8, 40), H(8, 35), "tt", 0, transfer=("5호선", "여의도", H(8, 50)), fast="1-1")
-    assert "공덕에서 5호선 갈아타기 → 여의도 08:50쯤 도착 · 빠른 환승 1-1" in b
     assert "빠른 환승" not in M.alight1("공덕", 3, H(8, 40), "tt", 0, transfer="5호선")
     assert "5호선으로 갈아탈 역이에요." in M.alight1("공덕", 3, H(8, 40), "tt", 0, transfer="5호선")
 
@@ -112,3 +110,24 @@ def test_boarded_first_leg_mentions_transfer_plan():
 
 def test_line_particle_ro_after_vowel():
     assert "공항철도로 갈아탈 준비" in M.alight2("홍대입구", remaining=1, eta=H(8, 40), now=H(8, 38), transfer="공항철도")
+
+
+def test_countdown_shows_fast_transfer_before_boarding():
+    fast = ("공덕", "5호선", "1-1")
+    t = M.countdown(Judgment.HURRY, now=H(8, 55), target_arr=H(9, 6), next_arr=H(9, 13), rem_walk=480, basis="median", delay=0, fast=fast)
+    assert t.split("\n") == ["🚶‍♂️ 서둘러요", "09:06 열차까지 11분 (걸어서 8분)", "다음 09:13", "빠른 환승 1-1 (공덕에서 5호선)", "주변 열차 지연 반영"]
+    assert "빠른 환승" not in M.countdown(Judgment.HURRY, now=H(8, 55), target_arr=H(9, 6), next_arr=H(9, 13), rem_walk=480, basis="median", delay=0)
+
+
+def test_boarded_has_no_fast_transfer():
+    b = M.boarded("auto", H(8, 20), "6332", "공덕", H(8, 40), H(8, 35), "tt", 0, transfer=("5호선", "여의도", H(8, 50)))
+    assert "공덕에서 5호선 갈아타기 → 여의도 08:50쯤 도착" in b and "빠른 환승" not in b
+
+
+def test_cd_alert_says_train_comes_to_board_station():
+    assert M.cd_alert(3, H(9, 6), "월곡") == "⏱ 09:06 열차가 3분 뒤 월곡에 와요"
+
+
+def test_platform_message_names_train_and_fast_transfer():
+    assert M.platform(H(9, 6)) == "🚇 09:06 열차가 들어왔어요. 타면 [탔어요]"
+    assert M.platform(H(9, 6), ("공덕", "5호선", "1-1")) == "🚇 09:06 열차가 들어왔어요. 타면 [탔어요]\n빠른 환승 1-1 (공덕에서 5호선)"

@@ -307,6 +307,14 @@ class Engine:
         log.info("환승 정보 채움", extra={"chat": chat, "transfer_s": lr2["transfer_s"], "fast": lr2.get("fast_xfer")})
         return route
 
+    @staticmethod
+    def _fast(ctx: Ctx) -> tuple[str, str, str] | None:
+        """1구간에서 환승역 빠른 환승 위치: (환승역, 갈아탈 호선, "칸-문"). 데이터에 없으면 None."""
+        lr2 = ctx.route.get("leg2")
+        if ctx.leg is not ctx.route or not lr2 or not lr2.get("fast_xfer"):  # 1구간 컨텍스트는 leg가 경로 자체다
+            return None
+        return ctx.names[ctx.path[-1]], M.line_label(lr2["line"]), lr2["fast_xfer"]
+
     def _fresh(self, ctx: Ctx, now: int) -> bool:
         return now - ctx.last_ok <= 90
 
@@ -476,12 +484,11 @@ class Engine:
             if s2 is not s:
                 await self._ask(s2, ctx, self._plausible(ctx, s, now, held), now)
             return
-        # 2) 목표 열차가 승강장에 들어왔으면 목표를 다시 고르지 않고 출발을 기다린다
+        # 2) 목표 열차가 승강장에 들어왔으면 목표를 다시 고르지 않고 출발을 기다린다.
+        #    위쪽 카운트다운 메시지를 고쳐 쓰면 3·2·1분 알림보다 먼저 온 것처럼 보여서, 맨 아래에 새 메시지로 한 번 보낸다.
         if held and now >= self._board_exp(ctx, held, now):
-            text = f"🚇 {M.hhmm(self._board_exp(ctx, held, now))} 열차가 들어왔어요. 타면 [탔어요]"
-            if s.countdown_msg_id and text != ctx.last_text:
-                await self._edit(s, text, M.countdown_buttons(s.id, s.version))
-                ctx.last_text = text
+            text = M.platform(self._board_exp(ctx, held, now), self._fast(ctx))
+            await self._send(s, f"platform:{held.key}", 1, text, M.countdown_buttons(s.id, s.version))
             return
         trains = []
         for c in ctx.cands:
@@ -497,7 +504,7 @@ class Engine:
         delay = self._delay(ctx, ctx.by_key[target.key], now)[0]
         text = M.countdown(
             jd, now, target.board_expected, nxt.board_expected if nxt else None, rem_walk, target.basis, delay,
-            run_opt.board_expected if run_opt else None,
+            run_opt.board_expected if run_opt else None, self._fast(ctx),
         )
         prev_jd = Judgment(s.target_judgment) if s.target_judgment else None
         changed_target = target.key != s.target_key
@@ -526,7 +533,7 @@ class Engine:
         for e in expire:
             self.store.expire(s.id, s.version, e.kind, e.seq)
         if send:
-            await self._send(s, send.kind, send.seq, M.cd_alert(send.seq, target.board_expected), None, resend_unknown=True)
+            await self._send(s, send.kind, send.seq, M.cd_alert(send.seq, target.board_expected, ctx.names[ctx.path[0]]), None, resend_unknown=True)
 
     def _done(self, s: Session, slots: list[AlertSlot]) -> set[tuple[str, int]]:
         """보냈거나 만료된 슬롯. 정정·되돌리기(quiet_before) 전 시각의 슬롯은 보내지 않고 만료로 돌린다.
@@ -564,7 +571,7 @@ class Engine:
             self.store.expire(s2.id, s2.version, "alight1", 1)
         text = M.boarded(
             mode, self._board_exp(ctx, c, now), c.train_no, ctx.names[ctx.path[-1]], eta, max(eta - (150 if skip_first else 300), now), basis, d,
-            transfer=note, fast=lr2.get("fast_xfer") if note else None,
+            transfer=note,
         )
         await self._send(s2, "boarded", 1, text, M.boarded_buttons(s2.id, s2.version))
         self.store.log_event(s2.id, "boarded", {"mode": mode, "train": c.key})
