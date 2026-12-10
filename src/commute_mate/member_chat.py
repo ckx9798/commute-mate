@@ -22,6 +22,7 @@ from commute_mate.tools import history_info, route_info, today_info
 MAX_QUESTION = 2000
 MAX_ANSWER = 3500  # 텔레그램 한 메시지 4096자 안
 KEEP_TURNS = 10
+_FENCE = re.compile(r"^[ \t]*```[\w+-]*[ \t]*\n?", re.M)  # 코드 블록 울타리 줄(언어 이름 포함)
 _MARKUP = re.compile(r"\*\*|__|`")  # 텔레그램은 일반 글자로 보내므로 모델이 붙인 강조 기호를 뗀다
 
 SYSTEM = """너는 텔레그램 봇 '출근 메이트'의 대화 도우미야. 무엇이든 편하게 물어볼 수 있는 일반 챗봇처럼 답해.
@@ -76,7 +77,7 @@ class MemberChat:
             *past,
             question,
         ]
-        reply = _MARKUP.sub("", await self.complete(messages) or "").strip()[:MAX_ANSWER]
+        reply = _MARKUP.sub("", _FENCE.sub("", await self.complete(messages) or "")).strip()[:MAX_ANSWER]
         if not reply:
             return None
         self._turns[chat] = (past + [question, {"role": "assistant", "content": reply}])[-2 * KEEP_TURNS:]

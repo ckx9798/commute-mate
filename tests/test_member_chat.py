@@ -103,6 +103,14 @@ async def test_markdown_is_stripped_for_telegram(cenv):
     assert msgr.texts(FRIEND)[-1] == "월곡역에서 6호선을 타요. 1-1"
 
 
+async def test_code_fences_are_removed_with_language_tag(cenv):
+    eng, store, msgr, clock, llm = cenv
+    llm.reply = "이렇게요.\n```python\nx = a[::-1]\n```\n끝"
+    await eng.on_text(FRIEND, "코드")
+    await eng.drain()
+    assert msgr.texts(FRIEND)[-1] == "이렇게요.\nx = a[::-1]\n끝"
+
+
 async def test_model_failure_falls_back_to_help(cenv):
     eng, store, msgr, clock, llm = cenv
     llm.fail = True
