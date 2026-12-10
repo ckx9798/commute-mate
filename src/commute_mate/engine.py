@@ -1034,6 +1034,8 @@ class Engine:
                 return
             self.store.delete_user(chat)
             self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}
+            if self.member_chat is not None:
+                self.member_chat.forget(chat)
         await self.msgr.send(chat, M.LEFT)
         await self._dev(f"leave:{chat}", f"탈퇴: chat_id={chat} ({self.store.member_count()}/{self.cfg.max_members})", every_s=0)
 

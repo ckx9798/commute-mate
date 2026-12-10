@@ -2,6 +2,7 @@
 
 - 모델에는 그 사람 자신의 출근 정보(경로, 오늘, 최근 7일)만 넘긴다. 다른 사람의 데이터, 서버 명령, 도구는 없다.
 - 하루 질문 수 상한(기억만, 재시작하면 다시 센다). 넘으면 안내만 한다.
+- 이어지는 질문을 위해 그 사람의 최근 3턴만 기억한다(사람별, 그날만, 재시작·탈퇴하면 잊는다).
 - 모델 호출은 Hermes의 ctx.llm(호스트가 인증·라우팅)으로 한다. 여기서는 complete(messages) -> str 만 안다.
 """
 
@@ -18,6 +19,7 @@ from commute_mate.tools import history_info, route_info, today_info
 
 MAX_QUESTION = 500
 MAX_ANSWER = 1500
+KEEP_TURNS = 3
 
 SYSTEM = """너는 텔레그램 봇 '출근 메이트'야. 서울 지하철 출근을 도와.
 - 아래 '이 사용자의 출근 정보'(JSON)만 근거로 한국어로 짧게(3문장 안팎) 답해. 꾸밈 기호(마크다운)는 쓰지 마.
@@ -36,6 +38,14 @@ class MemberChat:
         self.clock = clock
         self.daily_limit = daily_limit
         self._used: dict[tuple[int, date], int] = {}
+        self._turns: dict[int, tuple[date, list[dict]]] = {}  # chat -> (그날, 최근 대화)
+
+    def history(self, chat: int) -> list[dict]:
+        day, turns = self._turns.get(chat, (None, []))
+        return list(turns) if day == service_date(self.clock.now()) else []
+
+    def forget(self, chat: int) -> None:
+        self._turns.pop(chat, None)
 
     def context(self, chat: int) -> dict:
         now = self.clock.now()
@@ -54,10 +64,16 @@ class MemberChat:
         self._used = {k: v for k, v in self._used.items() if k[1] == day}  # 지난 날 기록은 버린다
         self._used[key] = self._used.get(key, 0) + 1
         info = json.dumps(self.context(chat), ensure_ascii=False)
+        question = {"role": "user", "content": (text or "")[:MAX_QUESTION]}
+        past = self.history(chat)
         messages = [
             {"role": "system", "content": SYSTEM},
             {"role": "system", "content": "이 사용자의 출근 정보:\n" + info},
-            {"role": "user", "content": (text or "")[:MAX_QUESTION]},
+            *past,
+            question,
         ]
-        reply = (await self.complete(messages) or "").strip()
-        return reply[:MAX_ANSWER] or None
+        reply = (await self.complete(messages) or "").strip()[:MAX_ANSWER]
+        if not reply:
+            return None
+        self._turns[chat] = (day, (past + [question, {"role": "assistant", "content": reply}])[-2 * KEEP_TURNS:])
+        return reply

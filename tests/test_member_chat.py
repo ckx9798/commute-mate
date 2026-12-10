@@ -101,3 +101,32 @@ async def test_without_member_chat_member_gets_help(cenv):
     await eng.on_text(FRIEND, "질문")
     await eng.drain()
     assert msgr.texts(FRIEND)[-1] == M.HELP
+
+
+async def test_follow_up_sees_own_recent_turns_only(cenv):
+    eng, store, msgr, clock, llm = cenv
+    store.add_member(702)
+    await eng.on_text(FRIEND, "첫 질문")
+    await eng.drain()
+    await eng.on_text(702, "남의 질문")
+    await eng.drain()
+    await eng.on_text(FRIEND, "그럼 그 다음은?")
+    await eng.drain()
+    turns = [m for m in llm.calls[-1] if m["role"] != "system"]
+    assert turns == [
+        {"role": "user", "content": "첫 질문"},
+        {"role": "assistant", "content": "08:16에 나가면 돼요."},
+        {"role": "user", "content": "그럼 그 다음은?"},
+    ]
+
+
+async def test_history_is_capped_and_forgotten_on_leave(cenv):
+    eng, store, msgr, clock, llm = cenv
+    eng.member_chat.daily_limit = 50
+    for i in range(10):
+        await eng.on_text(FRIEND, f"q{i}")
+        await eng.drain()
+    turns = [m for m in llm.calls[-1] if m["role"] != "system"]
+    assert len(turns) == 7 and turns[-1]["content"] == "q9"  # 앞의 3턴(6개) + 지금 질문
+    await eng.on_text(FRIEND, "/leave")
+    assert eng.member_chat.history(FRIEND) == []

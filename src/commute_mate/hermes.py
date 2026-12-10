@@ -217,6 +217,8 @@ class CommutePlugin:
 
             self.engine.member_chat = MemberChat(self._member_complete, self.engine.store, self.engine.clock,
                                                  daily_limit=self.cfg.member_chat_daily)
+            log.info("가입자 대화 켜짐: 모델 %s, 하루 %d회", self.cfg.member_chat_model or "(Hermes 현재 모델)",
+                     self.cfg.member_chat_daily)
         return True
 
     async def _member_complete(self, messages: list[dict]) -> str:
