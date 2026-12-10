@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from typing import Awaitable, Callable
 
@@ -20,10 +21,12 @@ from commute_mate.tools import history_info, route_info, today_info
 MAX_QUESTION = 500
 MAX_ANSWER = 1500
 KEEP_TURNS = 3
+_MARKUP = re.compile(r"\*\*|__|`")  # 텔레그램은 일반 글자로 보내므로 모델이 붙인 강조 기호를 뗀다
 
 SYSTEM = """너는 텔레그램 봇 '출근 메이트'야. 서울 지하철 출근을 도와.
 - 아래 '이 사용자의 출근 정보'(JSON)만 근거로 한국어로 짧게(3문장 안팎) 답해. 꾸밈 기호(마크다운)는 쓰지 마.
 - 정보에 없는 것은 지어내지 말고 모른다고 해. 시각은 HH:MM으로 말해.
+- fast_transfer_car_door는 빠른 환승 위치야("칸-문", 예: 1-1이면 1번째 칸 1번 문).
 - 출근·지하철과 관계없는 요청에는 출근 관련만 도울 수 있다고 정중히 말해.
 - 너는 아무것도 바꿀 수 없어. 바꾸는 방법만 알려 줘:
   출근할 때 [나가요] 버튼이나 '나가요', 열차에 타면 [탔어요]나 '탔어요', 집에서 '집 위치'(역까지 거리 다시 재기),
@@ -72,7 +75,7 @@ class MemberChat:
             *past,
             question,
         ]
-        reply = (await self.complete(messages) or "").strip()[:MAX_ANSWER]
+        reply = _MARKUP.sub("", await self.complete(messages) or "").strip()[:MAX_ANSWER]
         if not reply:
             return None
         self._turns[chat] = (day, (past + [question, {"role": "assistant", "content": reply}])[-2 * KEEP_TURNS:])

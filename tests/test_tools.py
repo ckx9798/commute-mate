@@ -19,7 +19,9 @@ def test_route_info_single_and_transfer():
     store.save_route(USER, ROUTE_X)
     r = route_info(store, USER)
     assert [leg["line"] for leg in r["legs"]] == ["02호선", "신림선"] and r["legs"][1]["alight"] == "서울대벤처타운"
-    assert r["transfer_minutes"] == 3.0
+    assert r["transfer_minutes"] == 3.0 and "fast_transfer_car_door" not in r
+    store.save_route(USER, {**ROUTE_X, "leg2": {**ROUTE_X["leg2"], "fast_xfer": "1-1"}})
+    assert route_info(store, USER)["fast_transfer_car_door"] == "1-1"
 
 
 async def test_today_before_and_during(env):  # noqa: F811

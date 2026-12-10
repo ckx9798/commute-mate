@@ -70,6 +70,14 @@ async def test_daily_limit_then_notice(cenv):
     assert len(llm.calls) == 3
 
 
+async def test_markdown_is_stripped_for_telegram(cenv):
+    eng, store, msgr, clock, llm = cenv
+    llm.reply = "**월곡역**에서 __6호선__을 타요. `1-1`"
+    await eng.on_text(FRIEND, "경로")
+    await eng.drain()
+    assert msgr.texts(FRIEND)[-1] == "월곡역에서 6호선을 타요. 1-1"
+
+
 async def test_model_failure_falls_back_to_help(cenv):
     eng, store, msgr, clock, llm = cenv
     llm.fail = True

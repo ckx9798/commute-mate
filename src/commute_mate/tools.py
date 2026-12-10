@@ -114,6 +114,8 @@ def route_info(store: Store, chat: int) -> dict:
     if route.get("leg2"):
         out["legs"].append(_leg(route["leg2"]))
         out["transfer_minutes"] = round(route["leg2"].get("transfer_s", 0) / 60, 1)
+        if route["leg2"].get("fast_xfer"):
+            out["fast_transfer_car_door"] = route["leg2"]["fast_xfer"]  # 빠른 환승: "칸-문" (공개 데이터)
     return out
 
 
