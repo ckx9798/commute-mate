@@ -205,6 +205,8 @@ LEAVE_CONFIG = "설정 파일로 허용된 사용자라 /leave로는 탈퇴할 �
 
 
 CHAT_NEW = "대화를 새로 시작할게요. 무엇이든 물어보세요."
+CHAT_CHANGE_HINT = "출근 시각·요일·역·거리는 /start로 경로를 다시 등록하면서 바꿀 수 있어요."
+CHAT_CANT_CHANGE = "여기서는 설정을 직접 바꿀 수 없어요. " + CHAT_CHANGE_HINT
 
 
 def chat_limit(n: int) -> str:

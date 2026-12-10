@@ -111,6 +111,46 @@ async def test_code_fences_are_removed_with_language_tag(cenv):
     assert msgr.texts(FRIEND)[-1] == "이렇게요.\nx = a[::-1]\n끝"
 
 
+@pytest.mark.parametrize("reply", [
+    "출근 시각을 09:00으로 바꿨어요. 알림은 08:45에 보내도록 맞췄어요.",
+    "탑승역을 잠실에서 강남역으로 변경했어요.",
+    "토요일도 알림을 받도록 설정했습니다.",
+])
+async def test_answer_claiming_a_settings_change_is_replaced(cenv, reply):
+    """도구가 없는 모델이 설정을 바꿨다고 하면 거짓말이다. 고정 안내로 바꾼다(12/11 실제 모델에서 나옴)."""
+    eng, store, msgr, clock, llm = cenv
+    llm.reply = reply
+    await eng.on_text(FRIEND, "출근 시각을 9시로 바꿔 줘")
+    await eng.drain()
+    assert msgr.texts(FRIEND)[-1] == M.CHAT_CANT_CHANGE
+    assert "/start" in M.CHAT_CANT_CHANGE
+    assert store.get_route(FRIEND) == ROUTE
+
+
+async def test_change_request_without_start_hint_gets_hint_appended(cenv):
+    eng, store, msgr, clock, llm = cenv
+    llm.reply = "여기서는 출근 시각 설정을 직접 바꿀 수 없어요."
+    await eng.on_text(FRIEND, "출근 시각을 9시로 바꿔 줘")
+    await eng.drain()
+    assert msgr.texts(FRIEND)[-1] == "여기서는 출근 시각 설정을 직접 바꿀 수 없어요.\n" + M.CHAT_CHANGE_HINT
+
+
+async def test_change_request_already_mentioning_start_is_kept(cenv):
+    eng, store, msgr, clock, llm = cenv
+    llm.reply = "여기서는 못 바꿔요. /start로 다시 등록하면 돼요."
+    await eng.on_text(FRIEND, "토요일도 알림 받게 바꿔줘")
+    await eng.drain()
+    assert msgr.texts(FRIEND)[-1] == "여기서는 못 바꿔요. /start로 다시 등록하면 돼요."
+
+
+async def test_unrelated_answers_are_untouched(cenv):
+    eng, store, msgr, clock, llm = cenv
+    llm.reply = "문장을 이렇게 바꿨어요: 안녕하세요."  # 설정 요청이 아니면 '바꿨어요'도 그대로 둔다
+    await eng.on_text(FRIEND, "이 문장 존댓말로 고쳐 줘: 안녕")
+    await eng.drain()
+    assert msgr.texts(FRIEND)[-1] == "문장을 이렇게 바꿨어요: 안녕하세요."
+
+
 async def test_model_failure_falls_back_to_help(cenv):
     eng, store, msgr, clock, llm = cenv
     llm.fail = True
