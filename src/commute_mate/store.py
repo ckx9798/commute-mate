@@ -225,3 +225,6 @@ class Store:
 
     def kv_set(self, k: str, v: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO kv VALUES (?,?)", (k, v))
+
+    def kv_del(self, k: str) -> None:
+        self.db.execute("DELETE FROM kv WHERE k=?", (k,))

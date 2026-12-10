@@ -83,3 +83,11 @@ def test_delete_session_removes_its_outbox_and_events():
     st.delete_session(a.id)
     assert st.get_session(10, "2026-12-09") is None and st.outbox_for(a.id) == [] and st.events_for(a.id) == []
     assert st.get_session(11, "2026-12-09") is not None and st.outbox_for(b.id) and st.events_for(b.id)
+
+
+def test_kv_delete():
+    st = Store(":memory:")
+    st.kv_set("a", "1")
+    st.kv_del("a")
+    st.kv_del("없는 키")
+    assert st.kv_get("a") is None

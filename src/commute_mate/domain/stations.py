@@ -34,6 +34,20 @@ def parse_line_stations(rows: list[dict]) -> list[Station]:
     return out
 
 
+def parse_station_coords(rows: list[dict]) -> dict[str, tuple[float, float]]:
+    """서울시 역 좌표(subwayStationMaster) → {역 코드: (위도, 경도)}. BLDN_ID가 시간표 API의 역 코드와 같다."""
+    out: dict[str, tuple[float, float]] = {}
+    for r in rows:
+        cd = str(r.get("BLDN_ID") or "").strip()
+        try:
+            lat, lon = float(r.get("LAT")), float(r.get("LOT"))
+        except (TypeError, ValueError):
+            continue
+        if cd:
+            out[cd] = (lat, lon)
+    return out
+
+
 def _index(stations: list[Station], cd: str) -> int | None:
     for i, s in enumerate(stations):
         if s.cd == cd:

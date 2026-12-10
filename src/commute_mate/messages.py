@@ -191,7 +191,42 @@ def ack_buttons(sid: int, version: int) -> list:
 
 SKIPPED = "오늘은 쉴게요. 내일 봬요."
 CANCELLED = "오늘 알림을 껐어요."
-HELP = "출근할 때 [나가요]를 누르거나 '나가요'라고 보내 주세요. 경로를 다시 등록하려면 /start"
+HELP = (
+    "출근할 때 [나가요]를 누르거나 '나가요'라고 보내 주세요. "
+    "집에서 '집 위치'라고 보내면 역까지 시간을 다시 재요. 경로를 다시 등록하려면 /start"
+)
+LOC_BUTTON = "📍 지금 위치 보내기"
+LOC_CANCEL = "취소"
+LOC_UNAVAILABLE = "역 위치 정보를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요."
+
+
+def loc_measured(station: str, walk_m: int, straight_m: int) -> str:
+    return f"📍 집 → {station}역 약 {walk_m}m로 잡았어요. (직선 {straight_m}m, 걷는 길은 어림)"
+
+
+def loc_far(station: str, straight_m: int) -> str:
+    return f"{station}역에서 약 {straight_m / 1000:.1f}km 떨어진 곳이에요. 집에서 다시 눌러 주세요."
+
+
+def loc_no_station(station: str) -> str:
+    return f"{station}역 위치 정보가 없어서 위치로는 잴 수 없어요."
+
+
+def home_ask(station: str) -> str:
+    return f"집에서 아래 [{LOC_BUTTON}]를 눌러 주세요. {station}역까지 거리로 걷는 시간과 뛰는 시간을 다시 계산해요."
+
+
+def home_saved(station: str, walk_m: int, straight_m: int, old: tuple[int, int], new: tuple[int, int]) -> str:
+    """old·new = (걷는 초, 뛰는 초)."""
+    return (
+        f"{loc_measured(station, walk_m, straight_m)}\n"
+        f"걸어서 {_mins(old[0])}분 → {_mins(new[0])}분, 뛰면 {_mins(old[1])}분 → {_mins(new[1])}분으로 바꿨어요."
+    )
+
+
+HOME_CANCELLED = "위치 보내기를 그만뒀어요. 걷는 시간과 뛰는 시간은 그대로예요."
+
+
 TEST_ALERT = ("🔔 테스트 알림이에요. 소리나 진동이 울렸나요?", [[("네", "t:yes"), ("아니요", "t:no")]])
 TEST_YES = "좋아요. 출근일 아침에 먼저 알려 드릴게요."
 TEST_NO = "텔레그램 설정 → 알림에서 이 대화의 알림을 켜 주세요. 휴대폰 설정에서도 텔레그램 알림이 허용돼 있어야 해요."

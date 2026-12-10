@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TimedOut
 
 from commute_mate.messenger.base import Buttons, SendFailed, SendUnknown
@@ -26,9 +26,23 @@ class TelegramMessenger:
         self.bot = bot
 
     async def send(self, chat_id: int, text: str, buttons: Buttons | None = None) -> int | None:
+        return await self._send(chat_id, text, _markup(buttons))
+
+    async def ask_location(self, chat_id: int, text: str, button: str, cancel: str) -> int | None:
+        """입력창 자리에 위치 버튼(누르면 텔레그램 앱이 GPS 위치를 보냄)과 취소 버튼을 띄운다."""
+        kb = ReplyKeyboardMarkup(
+            [[KeyboardButton(button, request_location=True)], [KeyboardButton(cancel)]], resize_keyboard=True, one_time_keyboard=True,
+        )
+        return await self._send(chat_id, text, kb)
+
+    async def close_keyboard(self, chat_id: int, text: str) -> int | None:
+        """입력창 자리의 버튼을 치우는 메시지."""
+        return await self._send(chat_id, text, ReplyKeyboardRemove())
+
+    async def _send(self, chat_id: int, text: str, markup) -> int | None:
         for attempt in (1, 2):
             try:
-                msg = await self.bot.send_message(chat_id=chat_id, text=text, reply_markup=_markup(buttons))
+                msg = await self.bot.send_message(chat_id=chat_id, text=text, reply_markup=markup)
                 return msg.message_id
             except TimedOut as e:
                 raise SendUnknown(str(e)) from None

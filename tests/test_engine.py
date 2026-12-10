@@ -87,6 +87,9 @@ class FakeDirectory:
     async def inout(self, line, board_cd, next_cd):
         return 1
 
+    async def coords(self, cd):
+        return {"0234": (37.508961, 126.891084)}.get(cd)  # 신도림
+
 
 ROUTE = {
     "line": "02호선", "board_cd": "0234", "next_cd": "0233", "alight_cd": "0230", "inout_tag": 1, "updn_line": "0",
@@ -772,3 +775,158 @@ async def test_platform_arrival_is_a_new_message_after_countdown_alerts(env):
     mine = [x for x in msgr.sent if x.chat_id == USER]
     assert mine[arrived[0]].buttons[0][0][0] == "탔어요"  # 맨 아래에서 바로 [탔어요]
     assert not any("들어왔어요" in e for x in msgr.sent for e in x.edits)  # 위쪽 메시지는 고쳐 쓰지 않는다
+
+
+# ---------------------------------------------------------------- 집 위치(GPS)로 거리 재기
+NEAR = (37.508961 + 0.0045, 126.891084)  # 신도림역에서 직선 500m → 걷는 길 어림 650m
+FAR = (37.55, 126.95)  # 신도림역에서 직선 약 6.9km
+
+
+async def test_home_location_updates_walk_and_run(env):
+    from commute_mate.domain.onboarding import walk_run_from_distance
+
+    eng, store, msgr, clock, pos = env
+    assert eng.claims_text(USER, "집 위치") and not eng.claims_location(USER)
+    await eng.on_text(USER, "집 위치")
+    assert msgr.sent[-1].keyboard == "location" and msgr.sent[-1].text == M.home_ask("신도림")
+    assert eng.claims_location(USER)
+    await eng.on_location(USER, *NEAR)
+    walk, run = walk_run_from_distance(650)
+    route = store.get_route(USER)
+    assert (route["distance_m"], route["walk_s"], route["run_s"]) == (650, walk, run)
+    assert route["board_cd"] == "0234" and route["depart_time"] == "08:10"  # 다른 값은 그대로
+    assert msgr.sent[-1].keyboard == "remove"
+    assert msgr.sent[-1].text == M.home_saved("신도림", 650, 500, (480, 300), (walk, run))
+    assert not eng.claims_location(USER)  # 한 번 받으면 끝
+
+
+def test_home_saved_shows_before_and_after():
+    assert M.home_saved("신도림", 650, 500, (480, 300), (662, 350)) == (
+        "📍 집 → 신도림역 약 650m로 잡았어요. (직선 500m, 걷는 길은 어림)\n걸어서 8분 → 11분, 뛰면 5분 → 6분으로 바꿨어요."
+    )
+
+
+async def test_location_nobody_asked_for_is_ignored(env):
+    eng, store, msgr, *_ = env
+    await eng.on_location(USER, *NEAR)
+    assert msgr.sent == [] and store.get_route(USER)["distance_m"] == 600
+
+
+async def test_home_location_wait_expires(env):
+    eng, store, msgr, clock, _ = env
+    await eng.on_text(USER, "집 위치")
+    clock.advance(31 * 60)
+    assert not eng.claims_location(USER) and not eng.claims_text(USER, "취소")
+    await eng.on_location(USER, *NEAR)
+    assert store.get_route(USER)["distance_m"] == 600
+
+
+async def test_home_location_cancel(env):
+    eng, store, msgr, *_ = env
+    assert not eng.claims_text(USER, "취소")  # 기다리는 중이 아니면 LLM으로
+    await eng.on_text(USER, "집 위치")
+    assert eng.claims_text(USER, "취소")
+    await eng.on_text(USER, "취소")
+    assert msgr.sent[-1].keyboard == "remove" and msgr.sent[-1].text == M.HOME_CANCELLED
+    assert not eng.claims_location(USER) and store.get_route(USER)["distance_m"] == 600
+
+
+async def test_home_location_far_away_keeps_waiting(env):
+    eng, store, msgr, *_ = env
+    await eng.on_text(USER, "집 위치")
+    await eng.on_location(USER, *FAR)
+    assert store.get_route(USER)["distance_m"] == 600
+    assert msgr.sent[-1].keyboard == "location" and msgr.sent[-1].text == M.loc_far("신도림", 6910)
+    assert eng.claims_location(USER)
+
+
+async def test_home_location_coords_unavailable_keeps_waiting(env):
+    eng, store, msgr, *_ = env
+
+    async def down(cd):
+        raise SeoulUnavailable("ERROR-500")
+
+    eng.directory.coords = down
+    await eng.on_text(USER, "집 위치")
+    await eng.on_location(USER, *NEAR)
+    assert store.get_route(USER)["distance_m"] == 600
+    assert msgr.sent[-1].keyboard == "location" and msgr.sent[-1].text == M.LOC_UNAVAILABLE
+    assert eng.claims_location(USER)
+
+
+async def test_home_location_station_without_coords(env):
+    eng, store, msgr, *_ = env
+
+    async def none(cd):
+        return None
+
+    eng.directory.coords = none
+    await eng.on_text(USER, "집 위치")
+    await eng.on_location(USER, *NEAR)
+    assert store.get_route(USER)["distance_m"] == 600
+    assert msgr.sent[-1].keyboard == "remove" and msgr.sent[-1].text == M.loc_no_station("신도림")
+    assert not eng.claims_location(USER)
+
+
+async def test_home_location_without_route(env):
+    eng, store, msgr, *_ = env
+    store.db.execute("DELETE FROM routes")
+    await eng.on_text(USER, "집 위치")
+    assert msgr.texts(USER)[-1] == M.NO_ROUTE and not eng.claims_location(USER)
+
+
+def test_stranger_home_location_not_claimed(env):
+    eng, *_ = env
+    assert not eng.claims_text(STRANGER, "집 위치") and not eng.claims_location(STRANGER)
+
+
+async def test_home_location_mid_commute_drops_cached_train_info(env):
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    assert any(k[0] == USER for k in eng._ctxs)
+    await eng.on_text(USER, "집 위치")
+    await eng.on_location(USER, *NEAR)
+    assert not any(k[0] == USER for k in eng._ctxs)  # 다음 틱부터 새 시간으로 판정
+
+
+async def test_onboarding_distance_by_location_through_engine():
+    from commute_mate.domain.onboarding import walk_run_from_distance
+
+    clock = FakeClock(kst(2026, 12, 8, 20, 0))
+    store = Store(":memory:")
+    msgr = FakeMessenger()
+    eng = Engine(store, msgr, clock, FakeTimetables(), FakePositions(), FakeDirectory(), EngineConfig(allowed={USER}, dev_chat_id=None))
+    await eng.on_text(USER, "/start")
+    await eng.on_text(USER, "신도림")
+    await eng.on_callback(USER, "ob|dir:0233")
+    await eng.on_text(USER, "신림")
+    assert store.get_onboarding(USER)["step"] == "distance" and eng.claims_location(USER)  # 📎로 보낸 위치도 받는다
+    await eng.on_callback(USER, "ob|dist:loc")
+    assert msgr.sent[-1].keyboard == "location" and eng.claims_location(USER)
+    await eng.on_location(USER, *NEAR)
+    assert msgr.sent[-2].keyboard == "remove" and msgr.sent[-2].text == M.loc_measured("신도림", 650, 500)
+    assert msgr.button_data(-1) == ["ob|times:ok", "ob|times:edit"]
+    await eng.on_callback(USER, "ob|times:ok")
+    await eng.on_text(USER, "8:10")
+    for data in ["ob|days:weekdays", "ob|base:1-2", "ob|save"]:
+        await eng.on_callback(USER, data)
+    route = store.get_route(USER)
+    assert route["distance_m"] == 650 and route["walk_s"] == walk_run_from_distance(650)[0]
+    assert not eng.claims_location(USER)
+
+
+async def test_onboarding_cancel_location_through_engine():
+    clock = FakeClock(kst(2026, 12, 8, 20, 0))
+    store = Store(":memory:")
+    msgr = FakeMessenger()
+    eng = Engine(store, msgr, clock, FakeTimetables(), FakePositions(), FakeDirectory(), EngineConfig(allowed={USER}, dev_chat_id=None))
+    await eng.on_text(USER, "/start")
+    await eng.on_text(USER, "신도림")
+    await eng.on_callback(USER, "ob|dir:0233")
+    await eng.on_text(USER, "신림")
+    await eng.on_callback(USER, "ob|dist:loc")
+    assert eng.claims_text(USER, "취소")
+    await eng.on_text(USER, "취소")
+    assert msgr.sent[-2].keyboard == "remove" and "ob|dist:800" in msgr.button_data(-1)
+    assert store.get_onboarding(USER)["step"] == "distance"

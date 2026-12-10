@@ -1,3 +1,5 @@
+import pytest
+
 from commute_mate.seoul.repos import CachedTimetables, StationDirectory
 from commute_mate.store import Store
 
@@ -20,6 +22,10 @@ class FakeClient:
             {"STATION_CD": "1007", "STATION_NM": "신도림", "LINE_NUM": "01호선", "FR_CODE": "140"},
             {"STATION_CD": "0234", "STATION_NM": "신도림", "LINE_NUM": "02호선", "FR_CODE": "234"},
         ] if name == "신도림" else []
+
+    async def station_coords(self):
+        self.calls.append(("coords",))
+        return [{"BLDN_ID": "0234", "BLDN_NM": "신도림", "ROUTE": "2호선", "LAT": "37.508961", "LOT": "126.891084"}]
 
     async def line_stations(self, line):
         self.calls.append(("line", line))
@@ -74,6 +80,12 @@ class FlakyClient(FakeClient):
             raise SeoulUnavailable("ERROR-500")
         return await super().line_stations(line)
 
+    async def station_coords(self):
+        if self.down:
+            from commute_mate.seoul.errors import SeoulUnavailable
+            raise SeoulUnavailable("ERROR-500")
+        return await super().station_coords()
+
 
 async def test_stale_timetable_cache_used_when_api_down():
     c, st = FlakyClient(), Store(":memory:")
@@ -90,3 +102,28 @@ async def test_line_stations_survive_restart_when_api_down():
     c.down = True
     fresh = StationDirectory(c, CachedTimetables(st, c), st)  # 재시작: 메모리 캐시 없음
     assert [s.name for s in await fresh.stations("02호선")] == ["대림", "신도림"]
+
+
+async def test_station_coords_fetched_once():
+    c, st = FakeClient(), Store(":memory:")
+    d = StationDirectory(c, CachedTimetables(st, c), st)
+    assert await d.coords("0234") == (37.508961, 126.891084)
+    assert await d.coords("9999") is None  # 좌표 데이터에 없는 역
+    assert sum(1 for x in c.calls if x[0] == "coords") == 1
+
+
+async def test_station_coords_survive_restart_when_api_down():
+    c, st = FlakyClient(), Store(":memory:")
+    await StationDirectory(c, CachedTimetables(st, c), st).coords("0234")
+    c.down = True
+    fresh = StationDirectory(c, CachedTimetables(st, c), st)
+    assert await fresh.coords("0234") == (37.508961, 126.891084)
+
+
+async def test_station_coords_unavailable_without_cache():
+    from commute_mate.seoul.errors import SeoulUnavailable
+
+    c, st = FlakyClient(), Store(":memory:")
+    c.down = True
+    with pytest.raises(SeoulUnavailable):
+        await StationDirectory(c, CachedTimetables(st, c), st).coords("0234")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 
 from commute_mate.domain.timetable import TrainStop
@@ -11,6 +12,9 @@ RUN_M_PER_MIN = 150
 PLATFORM_WALK_S = 120
 PLATFORM_RUN_S = 90
 DAYS = "월화수목금토일"
+MAX_HOME_M = 5000  # 집 → 역 거리 상한(직접 입력과 위치 모두)
+DETOUR = 1.3  # 직선거리 → 걷는 길 어림
+EARTH_R_M = 6_371_000
 
 # 시간표 INOUT_TAG ↔ 실시간 updnLine. 2026-12-08 실제 키로 6·5호선 열차 번호 대조해 확인(PLAN.md §6)
 UPDN_FOR_INOUT = {1: "0", 2: "1"}
@@ -34,7 +38,20 @@ def parse_distance(text: str) -> int | None:
         return None
     v = float(m.group(1)) * (1000 if m.group(2) == "km" else 1)
     meters = int(round(v))
-    return meters if 0 < meters <= 5000 else None
+    return meters if 0 < meters <= MAX_HOME_M else None
+
+
+def _round10(m: float) -> int:
+    return int(round(m / 10)) * 10
+
+
+def home_distance(home: tuple[float, float], station: tuple[float, float]) -> tuple[int, int]:
+    """(직선 m, 걷는 길 어림 m). 직선은 하버사인, 걷는 길은 직선 × DETOUR. 둘 다 10m 단위."""
+    lat1, lon1 = map(math.radians, home)
+    lat2, lon2 = map(math.radians, station)
+    a = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    straight = 2 * EARTH_R_M * math.asin(math.sqrt(a))
+    return _round10(straight), _round10(straight * DETOUR)
 
 
 def walk_run_from_distance(meters: int) -> tuple[int, int]:

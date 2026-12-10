@@ -94,3 +94,15 @@ async def test_xml_error_body_code_extracted():
     c = client(lambda req: httpx.Response(200, text=xml))
     with pytest.raises(SeoulUnavailable, match="ERROR-335"):
         await c.find_station("신도림")
+
+
+async def test_station_coords_reads_station_master():
+    urls = []
+    rows = [{"BLDN_ID": "2642", "BLDN_NM": "월곡(동덕여대)", "ROUTE": "6호선", "LAT": "37.601948", "LOT": "127.041518"}]
+
+    def h(req):
+        urls.append(str(req.url))
+        return httpx.Response(200, json={"subwayStationMaster": {"list_total_count": 1, "RESULT": {"CODE": "INFO-000"}, "row": rows}})
+
+    assert await client(h).station_coords() == rows
+    assert urls[0].endswith(f"/{GK}/json/subwayStationMaster/1/1000/")

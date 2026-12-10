@@ -1,6 +1,8 @@
 """Hermes Agent 플러그인 본체. Hermes 게이트웨이가 텔레그램을 받고, 출근 메이트 엔진은 그 안에서 돈다.
 
-- 엔진이 처리하는 문장(/start, 나가요·탔어요, 진행 중인 등록 입력)과 엔진 버튼은 LLM을 거치지 않고 엔진으로 간다.
+- 엔진이 처리하는 문장(/start, 나가요·탔어요, 집 위치, 진행 중인 등록 입력)과 엔진 버튼은 LLM을 거치지 않고 엔진으로 간다.
+- 위치 메시지는 엔진이 기다릴 때(등록의 거리 단계, "집 위치" 뒤)만 엔진으로 가고, 나머지는 Hermes LLM으로 간다.
+  실시간 위치 공유의 갱신(edited_message)은 받지 않는다.
   PTB는 그룹마다 처음 맞는 핸들러 하나만 부르고, 플러그인 핸들러는 Hermes 기본 핸들러보다 앞에 붙는다.
 - 그 밖의 문장은 Hermes(LLM)로 간다. 허용 목록 밖 사람의 문장은 엔진이 잡지 않으므로 Hermes 사용자 확인이 막는다.
 - Hermes의 /status와 겹치지 않게 엔진의 개발자 상태 명령은 /cmstatus로 받는다.
@@ -217,7 +219,18 @@ class CommutePlugin:
                     log.exception("claims_text 실패")
                     return False
 
+        class _ClaimsLocation(filters.MessageFilter):
+            def filter(self, message) -> bool:
+                try:
+                    return plugin.engine.claims_location(message.chat.id)
+                except Exception:
+                    log.exception("claims_location 실패")
+                    return False
+
         app.add_handler(MessageHandler(filters.TEXT & _Claims(name="commute_mate_claims"), self.on_text))
+        app.add_handler(MessageHandler(
+            filters.UpdateType.MESSAGE & filters.LOCATION & _ClaimsLocation(name="commute_mate_location"), self.on_location,
+        ))
         app.add_handler(CallbackQueryHandler(self.on_callback, pattern=self.engine.claims_callback))
         self._start_loops()
         log.info("출근 메이트 연결: 허용 %s, DB %s, 실시간 키 %s", sorted(self.cfg.allowed), self.cfg.db_path,
@@ -232,6 +245,16 @@ class CommutePlugin:
         except Exception as e:
             log.exception("on_text 실패")
             await self._dev_safe("on_text", f"문장 처리 예외: {type(e).__name__}: {e}")
+
+    async def on_location(self, update, context=None) -> None:
+        self._capture_loop()
+        self._start_loops()
+        loc = update.effective_message.location
+        try:
+            await self.engine.on_location(update.effective_chat.id, loc.latitude, loc.longitude)
+        except Exception as e:
+            log.exception("on_location 실패")
+            await self._dev_safe("on_location", f"위치 처리 예외: {type(e).__name__}: {e}")
 
     async def on_callback(self, update, context=None) -> None:
         self._capture_loop()

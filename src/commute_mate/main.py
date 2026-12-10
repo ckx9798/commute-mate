@@ -65,6 +65,11 @@ def build(settings: Settings) -> tuple[Application, Engine]:
             return
         await engine.on_text(chat, msg.text or "", msg.date)
 
+    async def on_location(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        loc = update.effective_message.location
+        if not setup_mode:
+            await engine.on_location(update.effective_chat.id, loc.latitude, loc.longitude)
+
     async def on_callback(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         q = update.callback_query
         toast = await engine.on_callback(update.effective_chat.id, q.data or "")
@@ -90,6 +95,7 @@ def build(settings: Settings) -> tuple[Application, Engine]:
 
     app.post_init = post_init
     app.add_handler(MessageHandler(filters.TEXT, on_text))
+    app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.LOCATION, on_location))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_error_handler(on_error)
     jk = {"misfire_grace_time": 120, "coalesce": True, "max_instances": 1}

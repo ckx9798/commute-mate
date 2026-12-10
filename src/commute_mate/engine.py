@@ -26,12 +26,13 @@ from commute_mate import messages as M
 from commute_mate.clock import Clock, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import SEVERITY, TOLERANCE_S, Judgment, TrainETA, judge, plan_departure
+from commute_mate.domain.onboarding import MAX_HOME_M, walk_run_from_distance
 from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, remaining_stations
 from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
 from commute_mate.domain.stations import LOOP_LINES, Station
 from commute_mate.domain.timetable import Candidate, TrainStop, candidates, stop_for, week_tag
 from commute_mate.messenger.base import Messenger, SendFailed, SendUnknown
-from commute_mate.onboarding import Directory, Onboarding, Reply
+from commute_mate.onboarding import LOC_STEPS, Directory, Onboarding, Reply
 from commute_mate.seoul.errors import SeoulUnavailable
 from commute_mate.transfer_info import ahead_names, fast_transfer, transfer_seconds
 
@@ -39,6 +40,8 @@ log = logging.getLogger(__name__)
 
 GO_WORDS = {"나가요", "나가", "/go"}
 BOARD_WORDS = {"탔어", "탔어요", "/ride"}
+HOME_WORDS = {"집 위치", "집위치", "/home"}
+HOME_WAIT_S = 30 * 60  # "집 위치" 뒤 이만큼 위치를 기다린다. 그 밖의 위치는 Hermes(LLM)로 간다
 RESENDABLE_PREFIXES = ("alight", "cd:")
 UPSTREAM_N = 8
 DEPART_GIVEUP_S = 40 * 60
@@ -909,6 +912,11 @@ class Engine:
             return
         if t in GO_WORDS:
             await self._go(chat, sent_at)
+        elif t in HOME_WORDS:
+            await self._home_ask(chat)
+        elif t == M.LOC_CANCEL and self._home_waiting(chat):
+            self.store.kv_del(self._home_key(chat))
+            await self.msgr.close_keyboard(chat, M.HOME_CANCELLED)
         elif t in BOARD_WORDS:
             if sent_at is not None:
                 now = service_seconds(sent_at, sd)
@@ -936,12 +944,87 @@ class Engine:
         if chat not in self.cfg.allowed:
             return False
         t = (text or "").strip()
-        if t.startswith("/start") or t in GO_WORDS or t in BOARD_WORDS:
+        if t.startswith("/start") or t in GO_WORDS or t in BOARD_WORDS or t in HOME_WORDS:
             return True
         if t in ("/status", "/cmreset") and chat == self.cfg.dev_chat_id:
             return True
+        if t == M.LOC_CANCEL and self._home_waiting(chat):
+            return True
+        return self._onboarding_step(chat) not in (None, "done")
+
+    def claims_location(self, chat: int) -> bool:
+        """이 위치 메시지를 엔진이 기다리는지(등록의 거리 단계, "집 위치" 뒤 30분). 아니면 Hermes(LLM)로 간다."""
+        if chat not in self.cfg.allowed:
+            return False
+        return self._onboarding_step(chat) in LOC_STEPS or self._home_waiting(chat)
+
+    def _onboarding_step(self, chat: int) -> str | None:
+        """진행 중인 등록의 단계. 없거나 방치된 등록이면 None."""
         draft = self.store.get_onboarding(chat)
-        return draft is not None and not self._onboarding_idle(draft) and draft.get("step") not in (None, "done")
+        if draft is None or self._onboarding_idle(draft):
+            return None
+        return draft.get("step")
+
+    async def on_location(self, chat: int, lat: float, lon: float) -> None:
+        """사용자가 보낸 위치(GPS). 기다리던 위치가 아니면 아무것도 하지 않는다. 좌표는 저장하지 않는다."""
+        if chat not in self.cfg.allowed:
+            return
+        if self._onboarding_step(chat) in LOC_STEPS:
+            await self._onboarding_input(chat, lambda draft: self.onb.location(draft, lat, lon))
+        elif self._home_waiting(chat):
+            await self._home_location(chat, lat, lon)
+
+    # ------------------------------------------------------------------ 집 위치
+    @staticmethod
+    def _home_key(chat: int) -> str:
+        return f"home_loc:{chat}"
+
+    def _home_waiting(self, chat: int) -> bool:
+        raw = self.store.kv_get(self._home_key(chat))
+        try:
+            asked = datetime.fromisoformat(raw) if raw else None
+        except ValueError:
+            return False
+        return asked is not None and self.clock.now() - asked <= timedelta(seconds=HOME_WAIT_S)
+
+    async def _home_ask(self, chat: int) -> None:
+        route = self.store.get_route(chat)
+        if route is None:
+            await self.msgr.send(chat, M.NO_ROUTE)
+            return
+        self.store.kv_set(self._home_key(chat), self.clock.now().isoformat())
+        await self.msgr.ask_location(chat, M.home_ask(route["stations"][0]["name"]), M.LOC_BUTTON, M.LOC_CANCEL)
+
+    async def _home_location(self, chat: int, lat: float, lon: float) -> None:
+        """등록된 경로의 집 → 승차역 거리만 바꾼다. 먼 곳이거나 역 좌표를 못 받으면 위치 버튼을 다시 띄운다."""
+        route = self.store.get_route(chat)
+        if route is None:
+            self.store.kv_del(self._home_key(chat))
+            await self.msgr.close_keyboard(chat, M.NO_ROUTE)
+            return
+        station = route["stations"][0]["name"]
+        try:
+            measured = await self.onb.measure(route["board_cd"], (lat, lon))
+        except SeoulUnavailable:
+            await self.msgr.ask_location(chat, M.LOC_UNAVAILABLE, M.LOC_BUTTON, M.LOC_CANCEL)
+            return
+        if measured is None:
+            self.store.kv_del(self._home_key(chat))
+            await self.msgr.close_keyboard(chat, M.loc_no_station(station))
+            return
+        straight, walk_m = measured
+        if walk_m > MAX_HOME_M:
+            await self.msgr.ask_location(chat, M.loc_far(station, straight), M.LOC_BUTTON, M.LOC_CANCEL)
+            return
+        new = walk_run_from_distance(walk_m)
+        async with self._lock(chat):  # 틱이 같은 경로로 판정하는 중에 바꾸지 않는다
+            route = self.store.get_route(chat) or route
+            old = (route["walk_s"], route["run_s"])
+            self.store.save_route(chat, {**route, "distance_m": walk_m, "walk_s": new[0], "run_s": new[1]})
+            self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}  # 열차 정보 캐시가 경로를 들고 있다
+        self.store.kv_del(self._home_key(chat))
+        self.store.log_event(None, "home_location", {"chat": chat, "distance_m": walk_m})
+        await self.msgr.close_keyboard(chat, M.home_saved(station, walk_m, straight, old, new))
 
     @staticmethod
     def claims_callback(data: str) -> bool:
@@ -1068,11 +1151,13 @@ class Engine:
                 self.store.delete_session(s.id)
             self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}
 
-    async def _onboarding_input(self, chat: int, inp: str) -> None:
+    async def _onboarding_input(self, chat: int, inp) -> None:
+        """inp: 문장·버튼 값, 또는 draft를 받아 (draft, reply, route)를 돌려주는 함수(위치)."""
         draft = self.store.get_onboarding(chat) or self.onb.start()
         draft.pop("_updated_at", None)
+        step = inp if callable(inp) else (lambda d: self.onb.handle(d, inp))
         try:
-            draft, reply, route = await self.onb.handle(draft, inp)
+            draft, reply, route = await step(draft)
         except SeoulUnavailable:
             await self.msgr.send(chat, "역 정보를 불러오지 못했어요. 잠시 뒤 다시 보내 주세요.")
             return
@@ -1087,6 +1172,11 @@ class Engine:
         await self.msgr.send(chat, *M.TEST_ALERT)
 
     async def _reply(self, chat: int, reply: Reply) -> None:
+        if reply.close_kb:
+            await self.msgr.close_keyboard(chat, reply.close_kb)
+        if reply.ask_location:
+            await self.msgr.ask_location(chat, reply.text, M.LOC_BUTTON, M.LOC_CANCEL)
+            return
         buttons = [[(label, f"ob|{data}") for label, data in row] for row in reply.buttons] or None
         await self.msgr.send(chat, reply.text, buttons)
 

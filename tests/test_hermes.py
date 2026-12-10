@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from telegram import CallbackQuery, Chat, Message, Update, User
+from telegram import CallbackQuery, Chat, Location, Message, Update, User
 from telegram.ext import Application, CallbackQueryHandler, MessageHandler, filters
 
 from commute_mate import messages as M
@@ -26,8 +26,11 @@ from tests.test_engine import DEV, STRANGER, USER, env  # noqa: F401  (fixture)
         (DEV, "/status", True),
         (DEV, "/cmreset", True),
         (USER, "/cmreset", False),  # 개발자만
+        (USER, "집 위치", True),
+        (USER, "취소", False),  # "집 위치" 뒤에만
         (STRANGER, "나가요", False),
         (STRANGER, "/start", False),
+        (STRANGER, "집 위치", False),
     ],
 )
 def test_claims_text(env, chat, text, want):  # noqa: F811
@@ -98,11 +101,18 @@ def test_config_repo_allowed_and_env_overrides(tmp_path):
 # ---------------------------------------------------------------- PTB 라우팅
 class SpyEngine:
     def __init__(self):
-        self.texts, self.cbs = [], []
+        self.texts, self.cbs, self.locs = [], [], []
         self.ticks = 0
+        self.waiting = False
 
     def claims_text(self, chat, text):
         return chat == USER and text in ("나가요", "/status")
+
+    def claims_location(self, chat):
+        return chat == USER and self.waiting
+
+    async def on_location(self, chat, lat, lon):
+        self.locs.append((chat, lat, lon))
 
     claims_callback = staticmethod(Engine.claims_callback)
 
@@ -136,6 +146,12 @@ def _msg(app, chat, text, mid=1):
     return Update(mid, message=m)
 
 
+def _loc(app, chat, lat, lon, mid=1, edited=False):
+    m = Message(mid, datetime.now(timezone.utc), Chat(chat, "private"), from_user=User(chat, "u", False), location=Location(lon, lat))
+    m.set_bot(app.bot)
+    return Update(mid, edited_message=m) if edited else Update(mid, message=m)
+
+
 def _cb(app, chat, data):
     m = Message(1, datetime.now(timezone.utc), Chat(chat, "private"))
     q = CallbackQuery("q1", User(chat, "u", False), "ci", message=m, data=data)
@@ -148,16 +164,21 @@ async def wired():
     app = Application.builder().token("123:abc").build()
     spy = SpyEngine()
     plugin = CommutePlugin(_cfg(), engine_factory=lambda _m: spy, lock=lambda _p: object())
-    core = {"text": [], "cb": []}
+    core = {"text": [], "cb": [], "loc": []}
 
     async def core_text(u, c):
         core["text"].append(u.effective_message.text)
+
+    async def core_loc(u, c):
+        loc = u.effective_message.location
+        core["loc"].append((loc.latitude, loc.longitude))
 
     async def core_cb(u, c):
         core["cb"].append(u.callback_query.data)
 
     plugin.factory(app, None)  # Hermes는 기본 핸들러보다 먼저 factory를 부른다
     app.add_handler(MessageHandler(filters.TEXT, core_text))
+    app.add_handler(MessageHandler(filters.LOCATION, core_loc))  # Hermes는 위치 핀을 LLM에 넘긴다
     app.add_handler(CallbackQueryHandler(core_cb))
     app._initialized = True  # initialize()는 getMe 네트워크 호출이라 건너뛴다
     yield app, spy, core, plugin
@@ -187,6 +208,22 @@ async def test_routes_engine_buttons_only(wired):
     await app.process_update(_cb(app, USER, "hermes:approve"))
     assert spy.cbs == [(USER, M.cb(1, 1, "go"))]
     assert core["cb"] == ["hermes:approve"]
+
+
+async def test_routes_awaited_location_to_engine(wired):
+    app, spy, core, _ = wired
+    await app.process_update(_loc(app, USER, 37.5, 127.0))
+    assert spy.locs == [] and core["loc"] == [(37.5, 127.0)]  # 기다리지 않은 위치는 Hermes로
+    spy.waiting = True
+    await app.process_update(_loc(app, USER, 37.6, 127.04, mid=2))
+    assert spy.locs == [(USER, 37.6, 127.04)] and len(core["loc"]) == 1
+
+
+async def test_live_location_updates_stay_with_hermes(wired):
+    app, spy, core, _ = wired
+    spy.waiting = True
+    await app.process_update(_loc(app, USER, 37.6, 127.04, edited=True))  # 실시간 위치 공유의 갱신
+    assert spy.locs == [] and core["loc"] == [(37.6, 127.04)]
 
 
 async def test_loops_start_once(wired):

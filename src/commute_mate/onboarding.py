@@ -1,21 +1,28 @@
 """온보딩 대화 흐름. 상태는 dict(draft)로 들고 다니며 store에 그대로 저장한다.
 
-board → (line) → direction → alight → [transfer → (transfer_time)] → distance → confirm_times/(times_custom)
+board → (line) → direction → alight → [transfer → (transfer_time)] → distance(→ distance_loc) → confirm_times/(times_custom)
       → depart_time → weekdays → baseline → summary
 
 하차역이 고른 호선에 없으면 역 이름 검색으로 그 역의 호선들을 찾고, 두 호선에 같은 이름으로 있는 역을
 환승역 후보로 보여 준다(한 번 갈아타는 경로까지). 환승 시간과 빠른 환승 위치는 공개 데이터(transfer_info)로 채우고,
 데이터에 없는 환승역일 때만 환승 시간을 묻는다(transfer_time).
+
+거리는 버튼·직접 입력 말고 지금 위치(GPS)로도 잰다: [📍 지금 위치로 계산] → distance_loc 단계에서 입력창 자리에
+위치 버튼을 띄우고(Reply.ask_location), 위치를 받으면 승차역 좌표까지 거리를 어림한다(location). 위치 버튼은
+위치·취소·거리 입력 중 무엇으로 끝나든 다음 질문 앞의 짧은 메시지(Reply.close_kb)로 치운다.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
+from commute_mate import messages as M
 from commute_mate.domain.onboarding import (
     DAYS,
+    MAX_HOME_M,
     UPDN_FOR_INOUT,
+    home_distance,
     parse_depart_time,
     parse_distance,
     parse_two_minutes,
@@ -27,18 +34,26 @@ from commute_mate.seoul.errors import SeoulUnavailable
 from commute_mate.transfer_info import ahead_names, fast_transfer, transfer_seconds
 
 Buttons = list[list[tuple[str, str]]]
+LOC_STEPS = ("distance", "distance_loc")  # 위치 메시지를 받는 단계
+DIST_BUTTONS: Buttons = [
+    [("300m", "dist:300"), ("500m", "dist:500"), ("800m", "dist:800"), ("1km", "dist:1000")],
+    [("📍 지금 위치로 계산", "dist:loc")],
+]
 
 
 @dataclass
 class Reply:
     text: str
     buttons: Buttons = field(default_factory=list)
+    ask_location: bool = False  # 입력창 자리에 위치 버튼과 [취소]를 띄운다(인라인 버튼과 같이 못 붙인다)
+    close_kb: str | None = None  # 이 문장을 먼저 보내며 위치 버튼을 치운다
 
 
 class Directory(Protocol):
     async def find(self, name: str) -> list[Station]: ...
     async def stations(self, line: str) -> list[Station]: ...
     async def inout(self, line: str, board_cd: str, next_cd: str) -> int | None: ...
+    async def coords(self, cd: str) -> tuple[float, float] | None: ...
 
 
 def _line_label(line: str) -> str:
@@ -95,9 +110,12 @@ class Onboarding:
             )
         if step == "distance":
             return Reply(
-                "집에서 역까지 거리는요? 버튼을 고르거나 직접 보내 주세요. (예: 650m, 1.2km)",
-                [[("300m", "dist:300"), ("500m", "dist:500"), ("800m", "dist:800"), ("1km", "dist:1000")]],
+                "집에서 역까지 거리는요? 버튼을 고르거나 직접 보내 주세요. (예: 650m, 1.2km)\n"
+                "집에 있다면 [📍 지금 위치로 계산]을 눌러도 돼요.",
+                DIST_BUTTONS,
             )
+        if step == "distance_loc":
+            return Reply(f"집에서 아래 [{M.LOC_BUTTON}]를 눌러 주세요. 거리를 직접 보내도 돼요. (예: 650m)", ask_location=True)
         if step == "confirm_times":
             return Reply(
                 f"걸어서 약 {_mmss(draft['walk_s'])}, 뛰면 약 {_mmss(draft['run_s'])}으로 계산할게요. (집 → 승강장)",
@@ -291,14 +309,57 @@ class Onboarding:
         d["step"] = "distance"
         return d, self.prompt(d), None
 
-    async def _on_distance(self, d: dict, inp: str):
-        meters = int(inp[5:]) if inp.startswith("dist:") and inp[5:].isdigit() else parse_distance(inp)
-        if not meters:
-            return d, Reply("거리를 이해하지 못했어요. 숫자로 보내 주세요. (예: 650m, 1.2km)"), None
+    @staticmethod
+    def _meters(inp: str) -> int | None:
+        return int(inp[5:]) if inp.startswith("dist:") and inp[5:].isdigit() else parse_distance(inp)
+
+    def _set_distance(self, d: dict, meters: int, close_kb: str | None = None):
         d["distance_m"] = meters
         d["walk_s"], d["run_s"] = walk_run_from_distance(meters)
         d["step"] = "confirm_times"
-        return d, self.prompt(d), None
+        return d, replace(self.prompt(d), close_kb=close_kb), None
+
+    async def _on_distance(self, d: dict, inp: str):
+        if inp == "dist:loc":
+            d["step"] = "distance_loc"
+            return d, self.prompt(d), None
+        meters = self._meters(inp)
+        if not meters:
+            return d, Reply("거리를 이해하지 못했어요. 숫자로 보내 주세요. (예: 650m, 1.2km)"), None
+        return self._set_distance(d, meters)
+
+    async def _on_distance_loc(self, d: dict, inp: str):
+        if inp == M.LOC_CANCEL:
+            d["step"] = "distance"
+            return d, replace(self.prompt(d), close_kb="위치 보내기를 그만뒀어요."), None
+        meters = None if inp == "dist:loc" else self._meters(inp)
+        if not meters:
+            return d, Reply(f"[{M.LOC_BUTTON}]를 누르거나 거리를 숫자로 보내 주세요. (예: 650m)", ask_location=True), None
+        return self._set_distance(d, meters, f"거리 {meters}m로 할게요.")
+
+    async def measure(self, board_cd: str, home: tuple[float, float]) -> tuple[int, int] | None:
+        """집 → 승차역 (직선 m, 걷는 길 어림 m). 역 좌표가 없으면 None. 좌표 조회 실패는 SeoulUnavailable."""
+        station = await self.dir.coords(board_cd)
+        return home_distance(home, station) if station else None
+
+    async def location(self, draft: dict, lat: float, lon: float) -> tuple[dict, Reply, None]:
+        """거리 단계에서 받은 위치(GPS). 좌표는 거리 계산에만 쓰고 draft에 남기지 않는다."""
+        if draft.get("step") not in LOC_STEPS:
+            return draft, self.prompt(draft), None
+        d, station = dict(draft), draft["board_name"]
+        try:
+            measured = await self.measure(d["board_cd"], (lat, lon))
+        except SeoulUnavailable:
+            d["step"] = "distance_loc"
+            return d, Reply(M.LOC_UNAVAILABLE, ask_location=True), None
+        if measured is None:
+            d["step"] = "distance"
+            return d, replace(self.prompt(d), close_kb=M.loc_no_station(station)), None
+        straight, walk = measured
+        if walk > MAX_HOME_M:
+            d["step"] = "distance_loc"
+            return d, Reply(f"{M.loc_far(station, straight)} 거리를 직접 보내도 돼요.", ask_location=True), None
+        return self._set_distance(d, walk, M.loc_measured(station, walk, straight))
 
     async def _on_confirm_times(self, d: dict, inp: str):
         if inp == "times:ok":

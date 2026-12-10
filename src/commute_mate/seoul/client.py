@@ -1,7 +1,7 @@
 """서울 열린데이터 API 클라이언트.
 
 - 실시간(swopenapi, 실시간 지하철 인증키): realtimePosition
-- 일반(openapi:8088, 일반 인증키): 역 시간표, 역 이름 검색, 호선별 역 목록
+- 일반(openapi:8088, 일반 인증키): 역 시간표, 역 이름 검색, 호선별 역 목록, 역 좌표
 응답 형태가 두 가지라 경계에서 정리한다: 성공은 감싼 형태, 오류는 평면 {"status","code","message"} 또는 {"RESULT":{"CODE"}}.
 두 API 모두 http(평문)이고 키가 URL 경로에 들어가므로, 예외 메시지에서 키를 지운다.
 """
@@ -115,3 +115,7 @@ class SeoulClient:
 
     async def line_stations(self, line: str) -> list[dict]:
         return await self._general("SearchSTNBySubwayLineInfo", f"1/200/%20/%20/{quote(line)}/")
+
+    async def station_coords(self) -> list[dict]:
+        """모든 역의 좌표(BLDN_ID = 역 코드, LAT, LOT). 2026-12 기준 784개라 한 쪽에 다 온다."""
+        return await self._general("subwayStationMaster", "1/1000/")

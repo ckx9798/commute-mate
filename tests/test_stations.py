@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from commute_mate.domain.stations import Station, find_station, neighbors, parse_line_stations, path_between
+from commute_mate.domain.stations import Station, find_station, neighbors, parse_line_stations, parse_station_coords, path_between
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -73,3 +73,12 @@ def test_direction_to_on_loop_takes_shorter_way():
     st = line2()
     assert direction_to(st, "0234", "0230", loop=True).fr == "233"  # 신도림 → 신림: 4정거장 쪽
     assert direction_to(st, "0202", "0242", loop=True).fr == "201"  # 을지로입구 → 242: 순환을 넘는 쪽이 짧다
+
+
+def test_parse_station_coords_by_code():
+    rows = [
+        {"BLDN_ID": "2642", "BLDN_NM": "월곡(동덕여대)", "ROUTE": "6호선", "LAT": "37.601948", "LOT": "127.041518"},
+        {"BLDN_ID": "9999", "BLDN_NM": "좌표없음", "ROUTE": "?", "LAT": "", "LOT": None},
+        {"BLDN_NM": "코드없음", "LAT": "37.5", "LOT": "127.0"},
+    ]
+    assert parse_station_coords(rows) == {"2642": (37.601948, 127.041518)}

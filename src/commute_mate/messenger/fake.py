@@ -14,6 +14,7 @@ class Sent:
     buttons: Buttons | None
     message_id: int
     edits: list[str] = field(default_factory=list)
+    keyboard: str | None = None  # "location": 위치 버튼을 띄움, "remove": 치움
 
 
 class FakeMessenger:
@@ -31,6 +32,16 @@ class FakeMessenger:
         self._id += 1
         self.sent.append(Sent(chat_id, text, buttons, self._id))
         return self._id
+
+    async def ask_location(self, chat_id: int, text: str, button: str, cancel: str) -> int | None:
+        mid = await self.send(chat_id, text)
+        self.sent[-1].keyboard = "location"
+        return mid
+
+    async def close_keyboard(self, chat_id: int, text: str) -> int | None:
+        mid = await self.send(chat_id, text)
+        self.sent[-1].keyboard = "remove"
+        return mid
 
     async def edit(self, chat_id: int, message_id: int, text: str, buttons: Buttons | None = None) -> None:
         for s in self.sent:

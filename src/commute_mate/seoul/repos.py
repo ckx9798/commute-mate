@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from commute_mate.domain.onboarding import inout_from_timetables
-from commute_mate.domain.stations import Station, parse_line_stations
+from commute_mate.domain.stations import Station, parse_line_stations, parse_station_coords
 from commute_mate.domain.timetable import TrainStop, parse_station_timetable
 from commute_mate.seoul.errors import SeoulUnavailable
 
@@ -49,6 +49,7 @@ class StationDirectory:
         self.timetables = timetables
         self.store = store
         self._lines: dict[str, list[Station]] = {}
+        self._coords: dict[str, tuple[float, float]] | None = None
 
     async def find(self, name: str) -> list[Station]:
         q = (name or "").strip()
@@ -70,6 +71,21 @@ class StationDirectory:
                 rows = json.loads(cached)
             self._lines[line] = parse_line_stations(rows)
         return self._lines[line]
+
+    async def coords(self, cd: str) -> tuple[float, float] | None:
+        """역 코드의 (위도, 경도). 데이터에 없는 역이면 None. 처음 한 번 전체를 받아 SQLite에도 둔다."""
+        if self._coords is None:
+            key = "station_coords"
+            try:
+                rows = await self.client.station_coords()
+                self.store.kv_set(key, json.dumps(rows, ensure_ascii=False))
+            except SeoulUnavailable:
+                cached = self.store.kv_get(key)
+                if cached is None:
+                    raise
+                rows = json.loads(cached)
+            self._coords = parse_station_coords(rows)
+        return self._coords.get(cd)
 
     async def inout(self, line: str, board_cd: str, next_cd: str) -> int | None:
         week = 1  # 방향 판정은 평일 시간표로 충분

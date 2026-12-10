@@ -1,6 +1,8 @@
 import pytest
 
 from commute_mate.domain.onboarding import (
+    MAX_HOME_M,
+    home_distance,
     inout_from_timetables,
     parse_depart_time,
     parse_distance,
@@ -11,6 +13,7 @@ from commute_mate.domain.onboarding import (
 from commute_mate.domain.stations import Station
 from commute_mate.domain.timetable import TrainStop
 from commute_mate.onboarding import Onboarding, Reply
+from commute_mate.seoul.errors import SeoulUnavailable
 
 
 @pytest.mark.parametrize("text,expected", [("8:10", "08:10"), ("08:10", "08:10"), ("8시 10분", "08:10"), ("8시", "08:00"), ("7:5", None), ("25:00", None), ("아침", None)])
@@ -26,6 +29,17 @@ def test_parse_distance(text, expected):
 def test_walk_run_from_distance():
     # 600m: 걷기 600/72분 = 500초 + 승강장 120 = 620, 뛰기 600/150분 = 240초 + 90 = 330
     assert walk_run_from_distance(600) == (620, 330)
+
+
+def test_home_distance_is_straight_line_times_detour():
+    # 위도 0.0045° ≈ 500m. 걷는 길은 직선의 1.3배로 어림하고 둘 다 10m 단위
+    assert home_distance((37.606448, 127.041518), (37.601948, 127.041518)) == (500, 650)
+    # 경도 0.001°는 위도 37.6°에서 약 88m
+    assert home_distance((37.6, 127.001), (37.6, 127.0)) == (90, 110)
+
+
+def test_max_home_distance_matches_typed_limit():
+    assert parse_distance(f"{MAX_HOME_M}m") == MAX_HOME_M and parse_distance(f"{MAX_HOME_M + 1}m") is None
 
 
 def test_parse_two_minutes():
@@ -65,6 +79,8 @@ LINE7 = [Station(f"2{fr}", n, str(fr), "07호선") for fr, n in [(741, "대림")
 class FakeDirectory:
     def __init__(self):
         self.inout_calls = []
+        self.coord_map = {"0234": (37.508961, 126.891084)}  # 신도림
+        self.coords_down = False
 
     async def find(self, name):
         q = name.strip().removesuffix("역")
@@ -76,6 +92,11 @@ class FakeDirectory:
     async def inout(self, line, board_cd, next_cd):
         self.inout_calls.append((line, board_cd, next_cd))
         return 1
+
+    async def coords(self, cd):
+        if self.coords_down:
+            raise SeoulUnavailable("ERROR-500")
+        return self.coord_map.get(cd)
 
 
 async def run(steps):
@@ -245,3 +266,93 @@ async def test_transfer_lookup_error_surfaces_when_every_line_fails():
         d, _, _ = await ob.handle(d, inp)
     with pytest.raises(SeoulUnavailable):
         await ob.handle(d, XFER[-1])
+
+
+# ---- 거리를 위치로 ----
+
+DIST_STEPS = ["신도림", "line:02호선", "dir:0233", "구로디지털단지"]
+NEAR = (37.508961 + 0.0045, 126.891084)  # 신도림역에서 직선 500m
+FAR = (37.55, 126.95)  # 신도림역에서 직선 약 6.9km
+
+
+def _data(reply):
+    return [d for row in reply.buttons for _, d in row]
+
+
+async def test_distance_prompt_offers_location_button():
+    draft, reply, _ = await run(DIST_STEPS)
+    assert draft["step"] == "distance"
+    assert "dist:loc" in _data(reply) and "dist:800" in _data(reply)
+    assert not reply.ask_location
+
+
+async def test_location_button_asks_for_location():
+    draft, reply, _ = await run(DIST_STEPS + ["dist:loc"])
+    assert draft["step"] == "distance_loc" and reply.ask_location and not reply.buttons
+
+
+async def test_location_sets_distance_and_closes_keyboard():
+    draft, _, _ = await run(DIST_STEPS + ["dist:loc"])
+    draft, reply, route = await Onboarding(FakeDirectory()).location(draft, *NEAR)
+    assert route is None
+    assert draft["step"] == "confirm_times" and draft["distance_m"] == 650
+    assert (draft["walk_s"], draft["run_s"]) == walk_run_from_distance(650)
+    assert reply.close_kb == "📍 집 → 신도림역 약 650m로 잡았어요. (직선 500m, 걷는 길은 어림)"
+    assert _data(reply) == ["times:ok", "times:edit"] and not reply.ask_location
+
+
+async def test_location_sent_at_distance_step_without_button():
+    draft, _, _ = await run(DIST_STEPS)  # 📎로 바로 보낸 위치
+    draft, reply, _ = await Onboarding(FakeDirectory()).location(draft, *NEAR)
+    assert draft["step"] == "confirm_times" and draft["distance_m"] == 650
+
+
+async def test_far_location_is_not_used():
+    draft, _, _ = await run(DIST_STEPS + ["dist:loc"])
+    draft, reply, _ = await Onboarding(FakeDirectory()).location(draft, *FAR)
+    assert draft["step"] == "distance_loc" and "distance_m" not in draft
+    assert reply.ask_location
+    assert reply.text == "신도림역에서 약 6.9km 떨어진 곳이에요. 집에서 다시 눌러 주세요. 거리를 직접 보내도 돼요."
+
+
+async def test_cancel_location_goes_back_to_distance_buttons():
+    draft, reply, _ = await run(DIST_STEPS + ["dist:loc", "취소"])
+    assert draft["step"] == "distance" and reply.close_kb and not reply.ask_location
+    assert "dist:800" in _data(reply)
+
+
+async def test_typed_distance_while_waiting_for_location():
+    draft, reply, _ = await run(DIST_STEPS + ["dist:loc", "700m"])
+    assert draft["step"] == "confirm_times" and draft["distance_m"] == 700 and reply.close_kb
+
+
+async def test_distance_button_while_waiting_for_location():
+    draft, reply, _ = await run(DIST_STEPS + ["dist:loc", "dist:800"])
+    assert draft["step"] == "confirm_times" and draft["distance_m"] == 800 and reply.close_kb
+
+
+async def test_unreadable_text_while_waiting_keeps_location_keyboard():
+    draft, reply, _ = await run(DIST_STEPS + ["dist:loc", "몰라요"])
+    assert draft["step"] == "distance_loc" and reply.ask_location
+
+
+async def test_station_without_coords_falls_back_to_distance_buttons():
+    d = FakeDirectory()
+    d.coord_map = {}
+    draft, _, _ = await run(DIST_STEPS + ["dist:loc"])
+    draft, reply, _ = await Onboarding(d).location(draft, *NEAR)
+    assert draft["step"] == "distance" and reply.close_kb and "dist:800" in _data(reply)
+
+
+async def test_coords_api_down_asks_again():
+    d = FakeDirectory()
+    d.coords_down = True
+    draft, _, _ = await run(DIST_STEPS + ["dist:loc"])
+    draft, reply, _ = await Onboarding(d).location(draft, *NEAR)
+    assert draft["step"] == "distance_loc" and reply.ask_location
+
+
+async def test_location_outside_distance_steps_changes_nothing():
+    draft, _, _ = await run(["신도림"])
+    after, reply, route = await Onboarding(FakeDirectory()).location(draft, *NEAR)
+    assert after == draft and route is None and not reply.close_kb

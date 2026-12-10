@@ -1,4 +1,5 @@
 import pytest
+from telegram import ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TimedOut
 
 from commute_mate.messenger.base import SendFailed, SendUnknown
@@ -13,9 +14,11 @@ class FakeBot:
     def __init__(self, errors):
         self.errors = list(errors)
         self.calls = 0
+        self.kw = []
 
     async def send_message(self, **kw):
         self.calls += 1
+        self.kw.append(kw)
         if self.errors:
             raise self.errors.pop(0)
         return Msg()
@@ -47,3 +50,26 @@ async def test_retry_after_waits_then_retries_once():
 
 async def test_edit_not_modified_is_ignored():
     await TelegramMessenger(FakeBot([BadRequest("Message is not modified")])).edit(1, 2, "x")
+
+
+async def test_ask_location_shows_location_and_cancel_keyboard():
+    bot = FakeBot([])
+    assert await TelegramMessenger(bot).ask_location(1, "눌러 주세요", "📍 지금 위치 보내기", "취소") == 42
+    kb = bot.kw[0]["reply_markup"]
+    assert isinstance(kb, ReplyKeyboardMarkup) and kb.one_time_keyboard and kb.resize_keyboard
+    (loc,), (cancel,) = kb.keyboard
+    assert loc.text == "📍 지금 위치 보내기" and loc.request_location
+    assert cancel.text == "취소" and not cancel.request_location
+
+
+async def test_close_keyboard_removes_reply_keyboard():
+    bot = FakeBot([])
+    await TelegramMessenger(bot).close_keyboard(1, "받았어요")
+    assert isinstance(bot.kw[0]["reply_markup"], ReplyKeyboardRemove) and bot.kw[0]["text"] == "받았어요"
+
+
+async def test_keyboard_messages_map_errors_like_send():
+    with pytest.raises(SendUnknown):
+        await TelegramMessenger(FakeBot([TimedOut()])).ask_location(1, "x", "a", "b")
+    with pytest.raises(SendFailed):
+        await TelegramMessenger(FakeBot([Forbidden("blocked")])).close_keyboard(1, "x")
