@@ -212,4 +212,6 @@ async def test_history_is_capped_and_forgotten_on_leave(cenv):
     clock.set(kst(2026, 12, 10, 7, 50))  # 날이 바뀌어도 대화는 이어진다
     assert len(eng.member_chat.history(FRIEND)) == 20
     await eng.on_text(FRIEND, "/leave")
+    assert len(eng.member_chat.history(FRIEND)) == 20  # 묻기만 했으니 아직 기억한다
+    await eng.on_callback(FRIEND, "lv:yes")
     assert eng.member_chat.history(FRIEND) == []

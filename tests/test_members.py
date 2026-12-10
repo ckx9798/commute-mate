@@ -94,6 +94,10 @@ async def test_leave_deletes_member_data(menv):
     store.kv_set(f"home_loc:{FRIEND}", "x")
     store.get_or_create_session(FRIEND, "2026-12-08")
     await eng.on_text(FRIEND, "/leave")
+    assert store.is_member(FRIEND) and store.get_route(FRIEND) is not None  # 묻기만 하고 아직 안 지운다
+    assert msgr.sent[-1].text == M.LEAVE_ASK and msgr.sent[-1].buttons == M.LEAVE_BUTTONS
+    assert Engine.claims_callback("lv:yes") and Engine.claims_callback("lv:no")
+    await eng.on_callback(FRIEND, "lv:yes")
     assert not store.is_member(FRIEND)
     assert store.get_route(FRIEND) is None and store.get_onboarding(FRIEND) is None
     assert store.get_session(FRIEND, "2026-12-08") is None and store.kv_get(f"home_loc:{FRIEND}") is None
@@ -109,11 +113,38 @@ async def test_leave_refused_while_riding_and_for_config_users(menv):
     s = store.get_or_create_session(FRIEND, "2026-12-09")
     from dataclasses import replace
 
+    await eng.on_text(FRIEND, "/leave")  # 묻고 나서 열차에 탔으면 [탈퇴]도 거절
     store.save_session(replace(s, state=State.RIDING))
+    await eng.on_callback(FRIEND, "lv:yes")
+    assert store.is_member(FRIEND) and msgr.texts(FRIEND)[-1] == M.LEAVE_RIDING
     await eng.on_text(FRIEND, "/leave")
     assert store.is_member(FRIEND) and msgr.texts(FRIEND)[-1] == M.LEAVE_RIDING
     await eng.on_text(USER, "/leave")
     assert store.get_route(USER) is not None and msgr.texts(USER)[-1] == M.LEAVE_CONFIG
+
+
+async def test_leave_cancel_keeps_everything(menv):
+    eng, store, msgr, clock = menv
+    await eng.on_text(FRIEND, f"/start {CODE}")
+    store.save_route(FRIEND, ROUTE)
+    await eng.on_text(FRIEND, "/leave")
+    await eng.on_callback(FRIEND, "lv:no")
+    assert store.is_member(FRIEND) and store.get_route(FRIEND) == ROUTE
+    assert msgr.texts(FRIEND)[-1] == M.LEAVE_CANCELLED
+    assert await eng.on_callback(FRIEND, "lv:yes") == M.LEAVE_EXPIRED  # 취소한 뒤의 [탈퇴]는 지난 버튼
+    assert store.is_member(FRIEND)
+
+
+async def test_leave_button_expires(menv):
+    """오래된 [탈퇴] 버튼이나 재시작 전 버튼을 눌러도 지우지 않는다. /leave를 다시 보내야 한다."""
+    eng, store, msgr, clock = menv
+    await eng.on_text(FRIEND, f"/start {CODE}")
+    store.save_route(FRIEND, ROUTE)
+    assert await eng.on_callback(FRIEND, "lv:yes") == M.LEAVE_EXPIRED  # /leave 없이
+    await eng.on_text(FRIEND, "/leave")
+    clock.advance(10 * 60 + 1)
+    assert await eng.on_callback(FRIEND, "lv:yes") == M.LEAVE_EXPIRED
+    assert store.is_member(FRIEND) and store.get_route(FRIEND) == ROUTE
 
 
 async def test_member_location_and_buttons_work(menv):

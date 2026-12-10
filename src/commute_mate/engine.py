@@ -44,6 +44,7 @@ BOARD_WORDS = {"탔어", "탔어요", "/ride"}
 HOME_WORDS = {"집 위치", "집위치", "/home"}
 HOME_WAIT_S = 30 * 60  # "집 위치" 뒤 이만큼 위치를 기다린다. 그 밖의 위치는 Hermes(LLM)로 간다
 STRANGER_REPLY_S = 10 * 60  # 가입 안 된 사람에게 다시 답하기까지
+LEAVE_ASK_S = 10 * 60  # /leave 뒤 [탈퇴] 버튼이 유효한 시간
 RESENDABLE_PREFIXES = ("alight", "cd:")
 UPSTREAM_N = 8
 DEPART_GIVEUP_S = 40 * 60
@@ -156,6 +157,7 @@ class Engine:
         self._stranger_at: dict[int, datetime] = {}  # 가입 안 된 사람에게 마지막으로 답한 때
         self.member_chat = None  # MemberChat: 가입자의 자유 문장에 답한다(Hermes 플러그인이 붙인다)
         self._bg: set[asyncio.Task] = set()
+        self._leave_asks: dict[int, datetime] = {}  # chat -> /leave 보낸 시각 (기억만, 재시작하면 다시 묻는다)
 
     # ------------------------------------------------------------------ 공통
     def _now(self) -> tuple[date, int]:
@@ -904,7 +906,7 @@ class Engine:
             return
         sd, now = self._now()
         if t == "/leave":
-            await self._leave(chat, sd)
+            await self._leave_ask(chat, sd)
             return
         if t.startswith("/start"):
             s = self.store.get_session(chat, str(sd))
@@ -1026,6 +1028,35 @@ class Engine:
         self._stranger_at[chat] = now
         await self.msgr.send(chat, text)
 
+    async def _leave_check(self, chat: int, sd: date) -> bool:
+        """탈퇴할 수 있는지. 안 되면 이유를 보내고 False."""
+        if chat in self.cfg.allowed:
+            await self.msgr.send(chat, M.LEAVE_CONFIG)
+            return False
+        s = self.store.get_session(chat, str(sd))
+        if s and s.state in (State.RIDING, State.ALIGHTING, State.TRANSFERRING):
+            await self.msgr.send(chat, M.LEAVE_RIDING)
+            return False
+        return True
+
+    async def _leave_ask(self, chat: int, sd: date) -> None:
+        """/leave: 데이터를 지우기 전에 [탈퇴] [취소]로 한 번 묻는다."""
+        if not await self._leave_check(chat, sd):
+            return
+        self._leave_asks[chat] = self.clock.now()
+        await self.msgr.send(chat, M.LEAVE_ASK, M.LEAVE_BUTTONS)
+
+    async def _leave_answer(self, chat: int, data: str) -> str | None:
+        asked = self._leave_asks.pop(chat, None)
+        if asked is None or (self.clock.now() - asked).total_seconds() > LEAVE_ASK_S:
+            return M.LEAVE_EXPIRED
+        if data == "lv:no":
+            await self.msgr.send(chat, M.LEAVE_CANCELLED)
+            return None
+        sd, _ = self._now()
+        await self._leave(chat, sd)
+        return None
+
     async def _leave(self, chat: int, sd: date) -> None:
         if chat in self.cfg.allowed:
             await self.msgr.send(chat, M.LEAVE_CONFIG)
@@ -1120,7 +1151,7 @@ class Engine:
     def claims_callback(data: str) -> bool:
         """엔진이 만든 버튼 값인지. Hermes 기본 버튼과 섞이지 않게 플러그인이 이 형식만 받는다."""
         d = data or ""
-        return d.startswith("ob|") or d in ("t:yes", "t:no") or M.parse_cb(d) is not None
+        return d.startswith("ob|") or d in ("t:yes", "t:no", "lv:yes", "lv:no") or M.parse_cb(d) is not None
 
     @staticmethod
     def _onboarding_idle(draft: dict) -> bool:
@@ -1155,6 +1186,8 @@ class Engine:
         if data in ("t:yes", "t:no"):
             await self.msgr.send(chat, M.TEST_YES if data == "t:yes" else M.TEST_NO)
             return None
+        if data in ("lv:yes", "lv:no"):
+            return await self._leave_answer(chat, data)
         parsed = M.parse_cb(data)
         if parsed is None:
             return "다시 눌러 주세요"
