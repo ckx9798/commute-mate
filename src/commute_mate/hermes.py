@@ -21,7 +21,10 @@
   개발자 chat: COMMUTE_DEV_CHAT_ID → 레포 .env의 DEV_CHAT_ID → 허용 목록의 첫 번째
   DB·잠금: COMMUTE_DB_PATH, COMMUTE_LOCK_PATH(기본: 레포의 data/commute.db, data/bot.lock)
   초대 링크 가입: COMMUTE_INVITE_CODE → 레포 .env의 INVITE_CODE(없으면 가입 없음), 인원 상한 MAX_MEMBERS(기본 10)
-    가입자는 출근 기능만 쓴다. 가입자의 문장은 엔진이 전부 받고, Hermes(LLM)와 도구는 허용 목록 사람만 쓴다.
+    가입자의 문장은 엔진이 전부 받는다. Hermes 에이전트(도구, 서버 명령)는 허용 목록 사람만 쓴다.
+    엔진이 못 알아듣는 가입자 문장은 도구 없는 모델(ctx.llm)로 답한다(member_chat.py).
+    모델 MEMBER_CHAT_MODEL(없으면 Hermes 현재 모델, 바꾸려면 config.yaml plugins.entries.commute-mate.llm 신뢰 설정),
+    하루 질문 수 MEMBER_CHAT_DAILY(기본 20).
   봇 토큰은 Hermes 것을 쓴다(레포 .env의 TELEGRAM_BOT_TOKEN은 단독 실행용).
 """
 
@@ -86,6 +89,8 @@ class PluginConfig:
     lock_path: str
     invite_code: str | None = None
     max_members: int = 10
+    member_chat_model: str | None = None  # 가입자 대화 모델. 없으면 Hermes의 현재 모델
+    member_chat_daily: int = 20
 
     @classmethod
     def load(cls, environ: dict[str, str], home: Path, repo: Path) -> "PluginConfig":
@@ -104,6 +109,8 @@ class PluginConfig:
             lock_path=env.get("COMMUTE_LOCK_PATH") or str(data / "bot.lock"),
             invite_code=env.get("COMMUTE_INVITE_CODE") or env.get("INVITE_CODE") or None,
             max_members=int(m) if (m := env.get("COMMUTE_MAX_MEMBERS") or env.get("MAX_MEMBERS") or "").isdigit() else 10,
+            member_chat_model=env.get("COMMUTE_MEMBER_CHAT_MODEL") or env.get("MEMBER_CHAT_MODEL") or None,
+            member_chat_daily=int(d) if (d := env.get("COMMUTE_MEMBER_CHAT_DAILY") or env.get("MEMBER_CHAT_DAILY") or "").isdigit() else 20,
         )
 
     @property
@@ -172,6 +179,7 @@ class CommutePlugin:
         self._tasks: list[asyncio.Task] = []
         self.disabled: str | None = None
         self.change_timeout = 20.0
+        self.llm = None  # Hermes ctx.llm(도구 없는 호스트 모델 호출). 있으면 가입자 대화를 켠다
         self.loop: asyncio.AbstractEventLoop | None = None  # 게이트웨이 이벤트 루프(엔진이 도는 곳)
         self._loop_thread: int | None = None
 
@@ -204,7 +212,17 @@ class CommutePlugin:
                 invite_code=self.cfg.invite_code,
                 max_members=self.cfg.max_members,
             )
+        if self.llm is not None:
+            from commute_mate.member_chat import MemberChat
+
+            self.engine.member_chat = MemberChat(self._member_complete, self.engine.store, self.engine.clock,
+                                                 daily_limit=self.cfg.member_chat_daily)
         return True
+
+    async def _member_complete(self, messages: list[dict]) -> str:
+        kw = {"model": self.cfg.member_chat_model} if self.cfg.member_chat_model else {}
+        r = await self.llm.acomplete(messages, max_tokens=400, timeout=40, purpose="commute-mate member chat", **kw)
+        return (r.text or "").strip()
 
     # ------------------------------------------------------------------ Hermes 연결
     def factory(self, app, adapter=None) -> None:
@@ -388,6 +406,11 @@ def register(ctx) -> None:
         log.error("출근 메이트를 켜지 않아요: %s", ", ".join(problems))
         return
     _PLUGIN = CommutePlugin(cfg)
+    if cfg.invite_code:
+        try:
+            _PLUGIN.llm = ctx.llm  # 가입자 대화용. 없는 Hermes 버전이면 대화 없이 도움말로 답한다
+        except Exception:
+            log.warning("ctx.llm을 쓸 수 없어 가입자 대화를 끕니다", exc_info=True)
     ctx.register_platform_handler("telegram", _PLUGIN.factory)
     register_tools(ctx, cfg, _PLUGIN)
     ctx.register_hook("pre_llm_call", _PLUGIN.pre_llm_call)

@@ -1,0 +1,103 @@
+"""가입자 대화: 엔진이 못 알아듣는 가입자의 문장은 도구 없는 저렴한 모델로 답한다.
+
+모델에는 그 사람 자신의 출근 정보만 넘긴다. 하루 질문 수에 상한이 있고, 실패하면 도움말로 답한다.
+"""
+
+import json
+
+import pytest
+
+from commute_mate import messages as M
+from commute_mate.clock import FakeClock
+from commute_mate.engine import Engine, EngineConfig
+from commute_mate.member_chat import MemberChat
+from commute_mate.messenger.fake import FakeMessenger
+from commute_mate.store import Store
+from tests.test_engine import DEV, ROUTE, USER, FakeDirectory, FakePositions, FakeTimetables, kst
+
+FRIEND = 701
+
+
+class FakeLLM:
+    def __init__(self, reply="08:16에 나가면 돼요.", fail=False):
+        self.reply, self.fail, self.calls = reply, fail, []
+
+    async def __call__(self, messages):
+        self.calls.append(messages)
+        if self.fail:
+            raise RuntimeError("model down")
+        return self.reply
+
+
+@pytest.fixture
+def cenv():
+    clock = FakeClock(kst(2026, 12, 9, 7, 50))
+    store = Store(":memory:")
+    store.save_route(USER, ROUTE)
+    store.add_member(FRIEND)
+    store.save_route(FRIEND, ROUTE)
+    msgr = FakeMessenger()
+    eng = Engine(store, msgr, clock, FakeTimetables(), FakePositions(), FakeDirectory(),
+                 EngineConfig(allowed={USER, DEV}, dev_chat_id=DEV, invite_code="c"))
+    llm = FakeLLM()
+    eng.member_chat = MemberChat(llm, store, clock, daily_limit=2)
+    return eng, store, msgr, clock, llm
+
+
+async def test_member_question_is_answered_with_own_commute_only(cenv):
+    eng, store, msgr, clock, llm = cenv
+    other_route = {**ROUTE, "depart_time": "07:00"}
+    store.save_route(USER, other_route)
+    await eng.on_text(FRIEND, "오늘 몇 시에 나가?")
+    await eng.drain()
+    assert msgr.texts(FRIEND)[-1] == "08:16에 나가면 돼요."
+    msgs = llm.calls[0]
+    assert msgs[0]["role"] == "system" and msgs[-1] == {"role": "user", "content": "오늘 몇 시에 나가?"}
+    info = json.loads(msgs[1]["content"].split("\n", 1)[1])
+    assert info["route"]["depart_time"] == ROUTE["depart_time"] and "07:00" not in msgs[1]["content"]
+    assert set(info) == {"route", "today", "history"}
+
+
+async def test_daily_limit_then_notice(cenv):
+    eng, store, msgr, clock, llm = cenv
+    for _ in range(3):
+        await eng.on_text(FRIEND, "질문")
+        await eng.drain()
+    assert len(llm.calls) == 2 and msgr.texts(FRIEND)[-1] == M.chat_limit(2)
+    clock.set(kst(2026, 12, 10, 7, 50))  # 다음 날 다시 된다
+    await eng.on_text(FRIEND, "질문")
+    await eng.drain()
+    assert len(llm.calls) == 3
+
+
+async def test_model_failure_falls_back_to_help(cenv):
+    eng, store, msgr, clock, llm = cenv
+    llm.fail = True
+    await eng.on_text(FRIEND, "질문")
+    await eng.drain()
+    assert msgr.texts(FRIEND)[-1] == M.HELP
+
+
+async def test_long_question_and_answer_are_trimmed(cenv):
+    eng, store, msgr, clock, llm = cenv
+    llm.reply = "가" * 5000
+    await eng.on_text(FRIEND, "나" * 3000)
+    await eng.drain()
+    assert len(llm.calls[0][-1]["content"]) == 500
+    assert len(msgr.texts(FRIEND)[-1]) <= 1500
+
+
+async def test_config_users_and_engine_words_do_not_use_member_chat(cenv):
+    eng, store, msgr, clock, llm = cenv
+    await eng.on_text(USER, "오늘 몇 시에 나가?")  # 허용 목록 사람은 Hermes가 답한다(엔진은 도움말)
+    await eng.on_text(FRIEND, "집 위치")
+    await eng.drain()
+    assert llm.calls == []
+
+
+async def test_without_member_chat_member_gets_help(cenv):
+    eng, store, msgr, clock, llm = cenv
+    eng.member_chat = None
+    await eng.on_text(FRIEND, "질문")
+    await eng.drain()
+    assert msgr.texts(FRIEND)[-1] == M.HELP

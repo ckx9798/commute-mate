@@ -154,6 +154,8 @@ class Engine:
         self._resent: set[tuple] = set()
         self._dev_last: dict[str, datetime] = {}
         self._stranger_at: dict[int, datetime] = {}  # 가입 안 된 사람에게 마지막으로 답한 때
+        self.member_chat = None  # MemberChat: 가입자의 자유 문장에 답한다(Hermes 플러그인이 붙인다)
+        self._bg: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------ 공통
     def _now(self) -> tuple[date, int]:
@@ -945,8 +947,32 @@ class Engine:
         elif t == "/cmreset" and chat == self.cfg.dev_chat_id:
             await self.reset_today(chat)
             await self.msgr.send(chat, M.RESET)
+        elif self.member_chat is not None and chat not in self.cfg.allowed:
+            self._spawn(self._member_answer(chat, t))  # 모델 응답을 기다리는 동안 다른 업데이트를 막지 않는다
         else:
             await self.msgr.send(chat, M.HELP if self.store.get_route(chat) else M.NO_ROUTE)
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._bg.add(task)
+        task.add_done_callback(self._bg.discard)
+
+    async def drain(self) -> None:
+        """백그라운드 작업(가입자 대화)이 끝날 때까지 기다린다. 테스트용."""
+        while self._bg:
+            await asyncio.gather(*list(self._bg), return_exceptions=True)
+
+    async def _member_answer(self, chat: int, text: str) -> None:
+        try:
+            reply = await self.member_chat.answer(chat, text)
+        except Exception as e:
+            log.warning("member chat failed", exc_info=True)
+            await self._dev("member_chat", f"가입자 대화 실패: {type(e).__name__}: {e}", every_s=3600)
+            reply = None
+        try:
+            await self.msgr.send(chat, reply or M.HELP)
+        except (SendFailed, SendUnknown):
+            log.warning("member chat reply failed", extra={"chat": chat})
 
     def claims_text(self, chat: int, text: str) -> bool:
         """이 문장을 엔진이 처리하는지 store만 읽고 판단한다(동기). Hermes 플러그인이 LLM으로 넘길지 정할 때 쓴다.

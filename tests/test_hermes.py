@@ -375,3 +375,45 @@ def test_config_invite_code_and_member_cap(tmp_path):
     (tmp_path / ".env").write_text("ALLOWED_CHAT_IDS=7\n", encoding="utf-8")
     cfg = PluginConfig.load({}, tmp_path / "nohome", tmp_path)
     assert cfg.invite_code is None and cfg.max_members == 10
+
+
+def test_config_member_chat(tmp_path):
+    (tmp_path / ".env").write_text("ALLOWED_CHAT_IDS=7\nMEMBER_CHAT_MODEL=gpt-5.4-mini\nMEMBER_CHAT_DAILY=5\n", encoding="utf-8")
+    cfg = PluginConfig.load({}, tmp_path / "nohome", tmp_path)
+    assert cfg.member_chat_model == "gpt-5.4-mini" and cfg.member_chat_daily == 5
+    (tmp_path / ".env").write_text("ALLOWED_CHAT_IDS=7\n", encoding="utf-8")
+    cfg = PluginConfig.load({}, tmp_path / "nohome", tmp_path)
+    assert cfg.member_chat_model is None and cfg.member_chat_daily == 20
+
+
+async def test_member_chat_uses_host_llm_with_member_model():
+    from dataclasses import replace as dc_replace
+    from types import SimpleNamespace
+
+    from commute_mate.clock import FakeClock
+    from commute_mate.engine import Engine, EngineConfig
+    from commute_mate.store import Store
+    from tests.test_engine import FakeDirectory, FakePositions, FakeTimetables, kst
+
+    calls = []
+
+    class HostLLM:
+        async def acomplete(self, messages, **kw):
+            calls.append((messages, kw))
+            return SimpleNamespace(text=" 답 ")
+
+    def make_engine(_m):
+        return Engine(Store(":memory:"), _m, FakeClock(kst(2026, 12, 9, 7, 50)), FakeTimetables(), FakePositions(),
+                      FakeDirectory(), EngineConfig(allowed={USER}))
+
+    cfg = dc_replace(_cfg(), member_chat_model="gpt-5.4-mini", member_chat_daily=5)
+    plugin = CommutePlugin(cfg, engine_factory=make_engine, lock=lambda _p: object())
+    plugin.llm = HostLLM()
+    assert plugin._ensure_engine()
+    mc = plugin.engine.member_chat
+    assert mc.daily_limit == 5
+    assert await mc.complete([{"role": "user", "content": "x"}]) == "답"
+    assert calls[0][1]["model"] == "gpt-5.4-mini" and calls[0][1]["max_tokens"] > 0
+
+    bare = CommutePlugin(_cfg(), engine_factory=make_engine, lock=lambda _p: object())
+    assert bare._ensure_engine() and bare.engine.member_chat is None
