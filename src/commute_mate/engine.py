@@ -430,10 +430,8 @@ class Engine:
             reg = self.store.registered_on(chat)
             if reg is not None and reg >= day:
                 continue
-            legs = [route, *([route["leg2"]] if route.get("leg2") else [])]
             out.append(BriefTarget(
                 chat=chat, board_cd=route["board_cd"], station=route["stations"][0]["name"],
-                lines=tuple(lr["line"].lstrip("0") for lr in legs),
                 depart_s=self._depart_s(route) if self._commute_day(route, day) else None,
             ))
         return out

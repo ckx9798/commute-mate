@@ -1,4 +1,4 @@
-"""아침 브리핑 발송: 06:45 준비(백그라운드), 07:00 무음 발송, 07:10 대체, 09:00 마감, 중복 방지."""
+"""아침 브리핑 발송: 06:45 준비(백그라운드), 07:00 무음 발송, 07:10 대체, 09:00 마감, 중복 방지. 노선 뉴스 없음."""
 
 import asyncio
 import json
@@ -14,8 +14,8 @@ from commute_mate.store import Store
 from tests.test_engine import kst
 
 FC = Forecast(0, -3.2, 5.1, 10, {h: Hour(-1.0, -5.4, 0) for h in range(24)})
-T = BriefTarget(1, "0234", "신도림", ("2호선",), 8 * 3600 + 600)
-GOOD = '{"world": ["w1", "w2", "w3", "w4", "w5"], "commute": [{"text": "2호선 지연", "lines": ["2호선"]}]}'
+T = BriefTarget(1, "0234", "신도림", 8 * 3600 + 600)
+GOOD = '{"world": ["w1", "w2", "w3", "w4", "w5"]}'
 DAY = "2026-12-16"
 
 
@@ -40,7 +40,7 @@ class FakeNews:
         self.calls += 1
         if self.fail:
             raise NewsUnavailable("down")
-        return Titles(tuple(f"t{i}" for i in range(8)), ("2호선 지연 기사",))
+        return Titles(tuple(f"t{i}" for i in range(8)))
 
 
 class FakeLLM:
@@ -100,7 +100,7 @@ async def test_sends_once_at_seven_silently():
     assert [s.chat_id for s in e.msgr.sent] == [1]
     s = e.msgr.sent[0]
     assert s.silent and s.buttons == OFF_BUTTON
-    assert s.text.startswith("🌅 12월 16일 (수) 아침 브리핑") and "🚇 2호선 지연" in s.text and "· w5" in s.text
+    assert s.text.startswith("🌅 12월 16일 (수) 아침 브리핑") and "· w5" in s.text and "🚇" not in s.text
     assert e.llm.calls == 1 and e.news.calls == 1 and e.weather.calls == 1 and e.devs == []
 
 
@@ -125,7 +125,7 @@ async def test_llm_called_once_per_day_even_after_restart():
 async def test_restart_at_0730_prepares_then_sends():
     e = Env()
     await e.at(7, 30)
-    assert len(e.msgr.sent) == 1 and "🚇 2호선 지연" in e.msgr.sent[0].text and e.llm.calls == 1
+    assert len(e.msgr.sent) == 1 and "· w1" in e.msgr.sent[0].text and e.llm.calls == 1
 
 
 async def test_after_cutoff_nothing():
@@ -142,7 +142,7 @@ async def test_llm_failure_retries_then_falls_back_at_0710():
     await e.walk((7, 10), (7, 12))
     assert len(e.msgr.sent) == 1 and e.llm.calls == 5 and e.news.calls == 1
     text = e.msgr.sent[0].text
-    assert "· t0" in text and "· t4" in text and "· t5" not in text and "🚇" not in text
+    assert "· t0" in text and "· t4" in text and "· t5" not in text
     assert e.devs == ["아침 브리핑: 뉴스 헤드라인, 날씨 실패 0곳"]
 
 
@@ -150,7 +150,7 @@ async def test_no_llm_uses_headlines_without_waiting():
     e = Env(llm=None)
     await e.at(6, 45)
     await e.at(7, 0)
-    assert len(e.msgr.sent) == 1 and "· t0" in e.msgr.sent[0].text and "🚇" not in e.msgr.sent[0].text
+    assert len(e.msgr.sent) == 1 and "· t0" in e.msgr.sent[0].text
 
 
 async def test_weather_failure_line_after_retries():
@@ -159,7 +159,7 @@ async def test_weather_failure_line_after_retries():
     await e.walk((6, 45), (7, 10))
     assert e.weather.calls == 5 and len(e.msgr.sent) == 1
     text = e.msgr.sent[0].text
-    assert WEATHER_FAILED in text and "출근길 08" not in text and "🚇 2호선 지연" in text
+    assert WEATHER_FAILED in text and "출근길 08" not in text and "· w1" in text
     assert e.devs == ["아침 브리핑: 뉴스 요약, 날씨 실패 1곳"]
 
 
@@ -174,7 +174,7 @@ async def test_weather_recovers_before_seven():
 
 async def test_missing_coords_is_final():
     e = Env()
-    t = BriefTarget(2, "9999", "없는역", ("2호선",), 8 * 3600)
+    t = BriefTarget(2, "9999", "없는역", 8 * 3600)
     await e.at(6, 45, (t,))
     await e.at(7, 0, (t,))
     assert e.weather.calls == 0 and len(e.msgr.sent) == 1 and WEATHER_FAILED in e.msgr.sent[0].text
@@ -186,7 +186,7 @@ async def test_all_sources_fail_still_sends():
     await e.walk((6, 45), (7, 10))
     assert len(e.msgr.sent) == 1
     text = e.msgr.sent[0].text
-    assert WEATHER_FAILED in text and NEWS_FAILED in text and "🚇" not in text
+    assert WEATHER_FAILED in text and NEWS_FAILED in text
     assert e.devs == ["아침 브리핑: 뉴스 없음, 날씨 실패 1곳"]
 
 
@@ -212,19 +212,19 @@ async def test_unknown_is_not_resent():
 
 async def test_already_left_drops_depart_line():
     e = Env()
-    t = BriefTarget(1, "0234", "신도림", ("2호선",), 6 * 3600 + 50 * 60)
+    t = BriefTarget(1, "0234", "신도림", 6 * 3600 + 50 * 60)
     await e.at(6, 45, (t,))
     await e.at(7, 0, (t,))
     text = e.msgr.sent[0].text
-    assert "출근길 06" not in text and "🚇 2호선 지연" in text
+    assert "출근길" not in text and "· w1" in text
 
 
 async def test_non_commute_day_target():
     e = Env()
-    t = BriefTarget(1, "0234", "신도림", ("2호선",), None)
+    t = BriefTarget(1, "0234", "신도림", None)
     await e.at(6, 45, (t,))
     await e.at(7, 0, (t,))
-    assert "출근길" not in e.msgr.sent[0].text and "🚇" not in e.msgr.sent[0].text
+    assert "출근길" not in e.msgr.sent[0].text
 
 
 async def test_slow_llm_does_not_block_minute():
@@ -242,7 +242,7 @@ async def test_slow_llm_does_not_block_minute():
 
 async def test_weather_fetched_once_per_station():
     e = Env()
-    t2 = BriefTarget(2, "0234", "신도림", ("2호선",), 9 * 3600)
+    t2 = BriefTarget(2, "0234", "신도림", 9 * 3600)
     await e.at(6, 45, (T, t2))
     await e.at(7, 0, (T, t2))
     assert e.weather.calls == 1 and sorted(s.chat_id for s in e.msgr.sent) == [1, 2]
@@ -282,7 +282,7 @@ async def test_hung_llm_times_out_and_weather_still_arrives(monkeypatch):
 
 async def test_unexpected_send_error_drops_claim_and_others_still_get_it():
     e = Env()
-    t2 = BriefTarget(2, "0234", "신도림", ("2호선",), 9 * 3600)
+    t2 = BriefTarget(2, "0234", "신도림", 9 * 3600)
     await e.at(6, 45, (T, t2))
     e.msgr.fail_next = [RuntimeError]
     e.clock.set(kst(2026, 12, 16, 7, 0))

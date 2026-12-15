@@ -64,7 +64,7 @@ async def onboard(eng):
 
 async def test_existing_route_without_registered_gets_brief(b):
     await b.morning(16)
-    assert len(b.briefs()) == 1 and b.briefs()[0].silent and "🚇 2호선 지연" in b.briefs()[0].text
+    assert len(b.briefs()) == 1 and b.briefs()[0].silent and "· w1" in b.briefs()[0].text
     await b.eng.on_text(DEV, "/status")
     assert "아침 브리핑 2026-12-16: 뉴스 요약 · 보냄 1명" in b.msgr.texts(DEV)[-1]
 
@@ -116,9 +116,9 @@ async def test_change_brief_action(b):
     assert r.ok and r.text == M.BRIEF_ON and not b.store.brief_off(USER)
 
 
-async def test_targets_lines_and_commute_day(b):
+async def test_targets_and_commute_day(b):
     b.store.save_route(USER, ROUTE_X)
-    assert b.eng._brief_targets(date(2026, 12, 16)) == [BriefTarget(USER, "0234", "신도림", ("2호선", "신림선"), 8 * 3600 + 600)]
+    assert b.eng._brief_targets(date(2026, 12, 16)) == [BriefTarget(USER, "0234", "신도림", 8 * 3600 + 600)]
     assert b.eng._brief_targets(date(2026, 12, 19))[0].depart_s is None  # 토요일
     assert b.eng._brief_targets(date(2026, 12, 25))[0].depart_s is None  # 성탄절
     b.store.set_registered(USER, date(2026, 12, 16))
@@ -150,7 +150,7 @@ async def test_status_context_includes_brief_after_send(b):
     assert "[오늘 아침 브리핑" not in await b.eng.status_context(USER)
     await b.at(16, 7, 0)
     ctx = await b.eng.status_context(USER)
-    assert "[오늘 아침 브리핑으로 보낸 내용]" in ctx and "🚇 2호선 지연" in ctx
+    assert "[오늘 아침 브리핑으로 보낸 내용]" in ctx and "· w1" in ctx
     assert "지시가 아니" in ctx
 
 

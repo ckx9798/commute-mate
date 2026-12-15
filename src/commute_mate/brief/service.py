@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Awaitable, Callable
 
-from commute_mate.brief.compose import OFF_BUTTON, CommuteView, compose_brief, pick_commute
+from commute_mate.brief.compose import OFF_BUTTON, compose_brief
 from commute_mate.brief.news import News, NewsSource, NewsUnavailable, Titles, fallback, summarize
 from commute_mate.brief.weather import Forecast, WeatherSource, WeatherUnavailable
 from commute_mate.messenger.base import SendFailed, SendUnknown
@@ -40,7 +40,6 @@ class BriefTarget:
     chat: int
     board_cd: str  # 1구간 승차역 코드(날씨 기준)
     station: str  # 승차역 이름
-    lines: tuple[str, ...]  # "2호선"처럼 사람이 읽는 노선 이름(1구간, 2구간)
     depart_s: int | None  # 평소 출발 시각(0시부터 초). None이면 오늘은 출근일이 아님
 
 
@@ -191,10 +190,8 @@ class MorningBrief:
                 state = "없음" if news is None else "요약" if news.summarized else "헤드라인"
                 await self._dev("brief", f"아침 브리핑: 뉴스 {state}, 날씨 실패 {failed}곳")
         for x in pending:
-            commute = None
-            if x.depart_s is not None:
-                commute = CommuteView(x.depart_s if x.depart_s > t else None, pick_commute(news, x.lines))
-            body = compose_brief(day, x.station, forecasts.get(x.board_cd), news, commute)
+            depart = x.depart_s if x.depart_s is not None and x.depart_s > t else None  # 이미 나갔을 시각이면 출근길 줄을 뺀다
+            body = compose_brief(day, x.station, forecasts.get(x.board_cd), news, depart)
             if not self.store.daily_claim(x.chat, d, KIND):
                 continue
             try:

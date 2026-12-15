@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-15-morning-brief-design.md`
 
+> **변경(12/15, 구현 뒤 사용자 결정):** 노선(출근길) 뉴스 🚇 줄을 뺐다. 이 계획의 `COMMUTE_FEED`, `CommuteItem`, `pick_commute`, `CommuteView`, `BriefTarget.lines`는 코드에 없다. `compose_brief(..., depart_s: int | None)`, `BriefTarget(chat, board_cd, station, depart_s)`.
+
 ## Global Constraints
 
 - 시각은 모두 KST aware. `datetime.now()`·`date.today()` 금지(`tests/test_lint.py`). 브리핑 날짜는 `clock.now().date()`(KST 달력 날짜).

@@ -1,16 +1,13 @@
-"""아침 브리핑 메시지 조립(순수 함수). 문구는 설계 문서 §1을 따른다."""
+"""아침 브리핑 메시지 조립(순수 함수). 문구는 설계 문서 §1을 따른다. 노선(🚇) 뉴스 줄은 없다(12/15 사용자 결정)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date
-from typing import Sequence
 
 from commute_mate.brief.news import News
 from commute_mate.brief.weather import Forecast, sky_ko
 from commute_mate.clock import hhmm
 
-NO_COMMUTE_NEWS = "출근길 관련 뉴스 없음"
 WEATHER_FAILED = "🌤 날씨를 불러오지 못했어요"
 NEWS_FAILED = "📰 뉴스를 불러오지 못했어요"
 OFF_BUTTON = [[("내일부터 그만 받기", "bf:off")]]
@@ -20,30 +17,8 @@ HOT_FEELS = 30
 _WEEKDAYS = "월화수목금토일"
 
 
-@dataclass(frozen=True)
-class CommuteView:
-    """출근일에만 있다. depart_s None: 평소 출발 시각이 이미 지나 출근길 줄을 뺀다. news_line None: 🚇 줄을 뺀다."""
-
-    depart_s: int | None
-    news_line: str | None
-
-
 def _deg(x: float) -> str:
     return f"{int(round(x)) or 0}°"  # -0 → 0
-
-
-def pick_commute(news: News | None, lines: Sequence[str]) -> str | None:
-    """그 사람 노선의 출근길 뉴스 → '전체' 뉴스 → '없음'. 요약이 아니면(헤드라인 그대로) None: 🚇 줄을 뺀다."""
-    if news is None or not news.summarized:
-        return None
-    mine = set(lines)
-    for item in news.commute:
-        if mine & set(item.lines):
-            return item.text
-    for item in news.commute:
-        if "전체" in item.lines:
-            return item.text
-    return NO_COMMUTE_NEWS
 
 
 def hints(f: Forecast, depart_s: int) -> list[str]:
@@ -67,7 +42,8 @@ def _depart_line(f: Forecast, depart_s: int) -> str | None:
     return " · ".join([f"출근길 {hhmm(depart_s)} {_deg(at.temp)} (체감 {_deg(at.feels)})", *hints(f, depart_s)])
 
 
-def compose_brief(day: date, station: str, forecast: Forecast | None, news: News | None, commute: CommuteView | None) -> str:
+def compose_brief(day: date, station: str, forecast: Forecast | None, news: News | None, depart_s: int | None) -> str:
+    """depart_s: 출근길 줄의 평소 출발 시각. None이면(출근일이 아니거나 이미 나갔을 시각) 출근길 줄을 뺀다."""
     lines = [f"🌅 {day.month}월 {day.day}일 ({_WEEKDAYS[day.weekday()]}) 아침 브리핑", ""]
     if forecast is None:
         lines.append(WEATHER_FAILED)
@@ -77,10 +53,8 @@ def compose_brief(day: date, station: str, forecast: Forecast | None, news: News
         if forecast.pop_max is not None:
             today += f" · 비 올 확률 {forecast.pop_max}%"
         lines += [f"🌤 날씨 · {name}", today]
-        if commute is not None and commute.depart_s is not None and (dl := _depart_line(forecast, commute.depart_s)):
+        if depart_s is not None and (dl := _depart_line(forecast, depart_s)):
             lines.append(dl)
-    if commute is not None and commute.news_line is not None:
-        lines.append(f"🚇 {commute.news_line}")
     lines.append("")
     if news is None:
         lines.append(NEWS_FAILED)
