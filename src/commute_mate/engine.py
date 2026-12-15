@@ -62,7 +62,7 @@ TAP_LOOKBACK_S = 180  # [탔어요]를 누르기 이만큼 전까지 떠난 열�
 TIME_MATCH_S = 120  # "08:41"처럼 시각으로 가리킨 열차를 찾을 때 허용 오차
 USER_TARGET = "user"  # 환승 중 사용자가 정정으로 고른 목표(target_judgment). 엔진이 다시 고르지 않는다
 CHANGE_ACTIONS = ("go", "boarded", "target", "not_boarded", "depart_time", "usual_depart", "stop", "skip", "undo")
-GO_BACK_MAX_S = 3600  # go: 이보다 전에 나온 시각은 받지 않는다(탈 열차 판단이 무의미)
+GO_BACK_MAX_S = 30 * 60  # go: 이보다 전에 나온 시각은 받지 않는다. DEPART_GIVEUP_S보다 작아야 시작하자마자 포기(만료)하지 않는다
 GO_AHEAD_S = 120  # go: 이보다 뒤 시각이면 "그때 나간다"로 보고 오늘 출발 시각을 바꾼다
 _KR = holidays.country_holidays("KR")
 

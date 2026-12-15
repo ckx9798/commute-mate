@@ -335,7 +335,7 @@ async def test_go_with_future_time_moves_today_departure(env):
     assert s.state is State.PINGED and s.depart_at == 8 * 3600 + 40 * 60
 
 
-async def test_go_refuses_time_over_an_hour_ago_and_bad_time(env):
+async def test_go_refuses_time_too_long_ago_and_bad_time(env):
     eng, store, msgr, clock, pos = env
     clock.set(kst(2026, 12, 9, 8, 14))
     r = await eng.change(USER, "go", time="07:10")
@@ -455,3 +455,15 @@ async def test_status_context_while_commuting(env):
     await eng.on_text(USER, "탔어요")
     text = await eng.status_context(USER)
     assert "탄 열차: 08:12 (2103호) → 신림 08:19 도착 예정" in text and "주변 열차:" in text
+
+
+async def test_go_refuses_time_the_departure_guide_would_give_up_on(env):
+    # 리뷰: 나온 지 40분이 넘으면 출발 안내가 바로 포기(만료)한다. 시작했다고 해 놓고 곧장 "마칠게요"가 가면 안 된다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 50))
+    r = await eng.change(USER, "go", time="08:05")
+    assert r.ok is False and r.text == M.GO_TOO_OLD
+    r = await eng.change(USER, "go", time="08:25")
+    assert r.ok and session(store).state is State.DEPARTING
+    assert not any("출발 안내를 마칠게요" in t for t in msgr.texts(USER))
