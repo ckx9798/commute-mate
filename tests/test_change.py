@@ -80,13 +80,13 @@ async def test_stop_then_undo_resumes_alerts(env):
 async def test_not_boarded_returns_to_countdown(env):
     eng, store, msgr, clock, pos = env
     await riding_2103(env)
-    before = sum("열차까지" in t for t in msgr.texts(USER))
+    before = sum(t.startswith("🚪") for t in msgr.texts(USER))
     r = await eng.change(USER, "not_boarded")
     assert r.ok and r.text == M.UNBOARDED
     s = session(store)
     assert s.state is State.DEPARTING and s.train_key is None
     await eng.tick()
-    assert sum("열차까지" in t for t in msgr.texts(USER)) == before + 1
+    assert sum(t.startswith("🚪") for t in msgr.texts(USER)) == before + 1  # 출발 목록을 새 메시지로 다시 보낸다
 
 
 async def test_target_change_before_boarding(env):
@@ -287,8 +287,8 @@ async def test_late_transfer_after_restart_still_boards_departed_second_leg_trai
     assert s.leg == 1 and s.train_key and s.train_key.startswith("4002@")
 
 
-async def test_target_too_late_is_refused(env):
-    # I3(1구간): 지금 뛰어도 못 타는 열차로 목표를 바꾸면 성공이라 하고 엔진이 조용히 되돌리지 않게, 처음부터 거절한다
+async def test_target_unreachable_on_foot_is_accepted_and_kept(env):
+    # 12/15: 봇은 어디서 [나가요]를 눌렀는지 모른다. 걸어서 못 탈 것 같은 열차도 받고, 혼자 다른 열차로 바꾸지 않는다
     eng, store, msgr, clock, pos = env
     pos.fail = True
     clock.set(kst(2026, 12, 9, 8, 5))
@@ -296,8 +296,15 @@ async def test_target_too_late_is_refused(env):
     await eng.tick()
     clock.set(kst(2026, 12, 9, 8, 11, 50))
     r = await eng.change(USER, "target", "08:12")
-    assert r.ok is False and r.text == M.TOO_LATE
-    assert session(store).target_key.startswith("2104@")
+    assert r.ok
+    s = session(store)
+    assert s.target_key.startswith("2103@") and s.target_judgment == "user"
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 12, 10))
+    assert session(store).target_key.startswith("2103@")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 14))
+    s = session(store)
+    assert s.state is State.RIDING and s.train_key.startswith("2103@")
+    assert not any(t.startswith(M.CHOOSE_HEAD) for t in msgr.texts(USER))  # 고른 열차라 "어느 열차?"를 묻지 않는다
 
 
 # ---- 출발(go)·평소 출발 시각(usual_depart): Hermes GPT가 뜻으로 판단해 부른다 ----
@@ -523,3 +530,14 @@ async def test_transfer_time_setting(env):
     for bad in ("0", "30", "금방"):
         r = await eng.change(USER, "transfer_time", value=bad)
         assert r.ok is False and r.text == M.WHICH_TRANSFER, bad
+
+
+async def test_walk_time_change_keeps_user_picked_train(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    assert (await eng.change(USER, "target", "08:12")).ok
+    assert (await eng.change(USER, "walk_time", value="20 15")).ok
+    await eng.tick()
+    assert session(store).target_key.startswith("2103@")

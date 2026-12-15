@@ -1,4 +1,4 @@
-from commute_mate.domain.departure import Judgment, TrainETA, judge, plan_departure
+from commute_mate.domain.departure import Judgment, Pace, TrainETA, auto_train, judge, pace
 
 NOW = 8 * 3600  # 08:00:00
 W, R, M = 480, 300, 60
@@ -49,34 +49,26 @@ def test_progress_reduces_remaining_time():
     assert j(400, elapsed=240) is Judgment.CALM
 
 
-def test_plan_picks_first_walkable_and_reports_next():
-    trains = [t(250), t(560), t(800)]
-    target, judgment, nxt, run_opt = plan_departure(NOW, NOW, W, R, M, trains, held_key=None)
-    assert target.key == "T560" and judgment is Judgment.HURRY and nxt.key == "T800" and run_opt is None
+def p(offset, basis="rt2"):
+    return pace(NOW, W, R, M, t(offset, basis))
 
 
-def test_plan_prefers_walkable_train_and_offers_earlier_run_option():
-    trains = [t(400), t(700)]
-    target, judgment, nxt, run_opt = plan_departure(NOW, NOW, W, R, M, trains, held_key=None)
-    assert target.key == "T700" and judgment is Judgment.CALM and run_opt.key == "T400"
+def test_pace_labels_from_home_at_go_time():
+    # 빨리 걷기 = (480 + 300) // 2 = 390초. rt2 여유 30초
+    assert p(560) is Pace.WALK  # slack 530 ≥ 걷기 480
+    assert p(450) is Pace.FAST  # slack 420: 걷기는 안 되고 빨리 걷기 390이면 된다
+    assert p(400) is Pace.RUN  # slack 370 < 390
+    assert p(250) is Pace.NEAR  # 뛰어도 어려움(집에서 나왔다면). 역 근처면 탈 수 있다
 
 
-def test_plan_falls_back_to_run_when_nothing_walkable():
-    target, judgment, _, run_opt = plan_departure(NOW, NOW, W, R, M, [t(400)], held_key=None)
-    assert target.key == "T400" and judgment is Judgment.RUN and run_opt is None
+def test_pace_uses_same_tolerance_as_before():
+    assert p(560, basis="tt") is Pace.FAST  # tt 여유 120 → slack 440
 
 
-def test_plan_keeps_held_target_while_catchable():
-    trains = [t(400), t(700)]
-    target, _, _, _ = plan_departure(NOW, NOW, W, R, M, trains, held_key="T700")
-    assert target.key == "T700"
-
-
-def test_plan_moves_on_when_held_target_becomes_miss():
-    trains = [t(250), t(700)]
-    target, judgment, _, _ = plan_departure(NOW, NOW, W, R, M, trains, held_key="T250")
-    assert target.key == "T700" and judgment is Judgment.CALM
-
-
-def test_plan_with_no_trains():
-    assert plan_departure(NOW, NOW, W, R, M, [], held_key=None) == (None, None, None, None)
+def test_auto_train_prefers_walk_then_fast_then_run_then_first():
+    lab = lambda *offs: [(t(o), p(o)) for o in offs]
+    assert auto_train(lab(250, 400, 560, 800)).key == "T560"
+    assert auto_train(lab(250, 450)).key == "T450"
+    assert auto_train(lab(250, 400)).key == "T400"
+    assert auto_train(lab(250)).key == "T250"
+    assert auto_train([]) is None

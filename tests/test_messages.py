@@ -1,37 +1,45 @@
 from commute_mate import messages as M
-from commute_mate.domain.departure import Judgment
 
 
 def H(h, m, s=0):
     return h * 3600 + m * 60 + s
 
 
-def test_countdown_calm_shows_minutes_walk_and_next():
-    t = M.countdown(Judgment.CALM, now=H(8, 5), target_arr=H(8, 12), next_arr=H(8, 16), rem_walk=300, basis="tt", delay=0)
-    assert "천천히" in t and "08:12 열차까지 7분" in t and "걸어서 5분" in t and "다음 08:16" in t and "시간표 기준" in t
+def R(h, m, pace, auto=False, delay=0, key=None):
+    return M.DepartRow(H(h, m), delay, pace, auto, key or f"k{h}{m}")
 
 
-def test_countdown_run_states_assumption():
-    t = M.countdown(Judgment.RUN, now=H(8, 9), target_arr=H(8, 12), next_arr=H(8, 16), rem_walk=300, basis="rt2", delay=40)
-    assert "계속 걸어오셨다면" in t and "못 타면 다음 08:16" in t and "+40초" in t
+def test_depart_list_matches_design_example():
+    """12/15 설계 §1: 오늘(08:15:20 역 근처에서 [나가요]) 목록."""
+    rows = [R(8, 19, "near"), R(8, 23, "run"), R(8, 28, "walk", auto=True)]
+    assert M.depart_list(H(8, 15, 20), "월곡", rows, None).split("\n") == [
+        "🚪 08:15 출발 · 월곡",
+        "",
+        "📍 08:19  역 근처라면",
+        "🏃 08:23  뛰면",
+        "🚶 08:28  걸어서 · 자동",
+        "",
+        "안 고르면 08:28 열차로 안내해요",
+    ]
 
 
-def test_countdown_after_walk_time_used_up_does_not_say_walk_1min():
-    # 걷는 시간이 다 지났으면 "걸어서 1분"·"계속 걸어오셨다면" 대신 역에 닿았을 때 할 일을 말한다
-    t = M.countdown(Judgment.RUN, now=H(8, 51, 45), target_arr=H(8, 54), next_arr=H(8, 58), rem_walk=60, basis="tt",
-                    delay=0, arrived=True)
-    lines = t.split("\n")
-    assert lines[0] == "🏃 아직 승강장이 아니면 뛰세요"
-    assert lines[1] == "08:54 열차까지 2분 (걸어왔다면 지금쯤 역 도착)"
-    calm = M.countdown(Judgment.CALM, now=H(8, 51, 45), target_arr=H(8, 54), next_arr=None, rem_walk=60, basis="tt",
-                       delay=0, arrived=True)
-    assert calm.split("\n")[0] == "🚶 천천히 가도 돼요"
+def test_depart_list_fast_label_delay_and_no_label_after_walk_time():
+    rows = [R(8, 19, "fast", delay=70), R(8, 23, None, auto=True), R(8, 28, None)]
+    lines = M.depart_list(H(8, 10), "월곡", rows, "빠른 환승 1-1 (공덕에서 5호선)").split("\n")
+    assert lines[2:5] == ["🚶‍♂️ 08:19 +1분  빨리 걸으면", "▫️ 08:23  자동", "▫️ 08:28"]
+    assert lines[-2:] == ["안 고르면 08:23 열차로 안내해요", "빠른 환승 1-1 (공덕에서 5호선)"]
 
 
-def test_countdown_train_within_a_minute_says_soon():
-    t = M.countdown(Judgment.CALM, now=H(8, 53, 30), target_arr=H(8, 54), next_arr=None, rem_walk=60, basis="tt",
-                    delay=0, arrived=True)
-    assert t.split("\n")[1] == "08:54 열차 곧 와요 (걸어왔다면 지금쯤 역 도착)"
+def test_depart_picked_and_buttons():
+    assert M.depart_picked(H(8, 15), "월곡", H(8, 19), [H(8, 23), H(8, 28)], None).split("\n") == [
+        "🚪 08:15 출발 · 월곡", "", "✅ 08:19 열차로 안내할게요", "다음 열차 08:23 · 08:28",
+    ]
+    assert "다음 열차" not in M.depart_picked(H(8, 15), "월곡", H(8, 19), [], None)
+    rows = [R(8, 19, "near", key="6078@30570"), R(8, 23, "run", key="6080@30840")]
+    btn = M.depart_buttons(7, 2, rows)
+    assert btn[0] == [("08:19", "v1:7:2:tg-6078@30570"), ("08:23", "v1:7:2:tg-6080@30840")]
+    assert btn[1] == [("탔어요", "v1:7:2:board"), ("오늘 그만", "v1:7:2:cancel")]
+    assert M.picked_buttons(7, 2) == [[("다른 열차", "v1:7:2:repick"), ("탔어요", "v1:7:2:board")], [("오늘 그만", "v1:7:2:cancel")]]
 
 
 def test_end_message_is_exact():
@@ -52,11 +60,6 @@ def test_alight_messages_name_the_station_two_before_and_next():
         "🔔 마포예요. 2정거장 뒤 여의도에서 내려요 (09:43 도착 예정 · 실시간 반영(+1분))"
     )
     assert M.alight2("여의도") == "🔔 다음 역이 여의도예요. 내릴 준비하세요"
-
-
-def test_countdown_offers_earlier_run_option():
-    t = M.countdown(Judgment.CALM, now=H(8, 5), target_arr=H(8, 16), next_arr=H(8, 20), rem_walk=480, basis="tt", delay=0, run_opt_arr=H(8, 12))
-    assert "뛰면 08:12도 가능" in t and "[탔어요]" in t
 
 
 def test_boarded_buttons_offer_other_train_and_stop():
@@ -122,13 +125,6 @@ def test_boarded_first_leg_mentions_transfer_plan():
 def test_line_particle_ro_after_vowel():
     assert "공항철도로 갈아탈 준비" in M.alight2("홍대입구", transfer="공항철도")
     assert "공항철도로 갈아타요" in M.alight1("홍대입구", "신촌", eta=H(8, 40), basis="tt", delay=0, transfer="공항철도")
-
-
-def test_countdown_shows_fast_transfer_before_boarding():
-    fast = ("공덕", "5호선", "1-1")
-    t = M.countdown(Judgment.HURRY, now=H(8, 55), target_arr=H(9, 6), next_arr=H(9, 13), rem_walk=480, basis="median", delay=0, fast=fast)
-    assert t.split("\n") == ["🚶‍♂️ 서둘러요", "09:06 열차까지 11분 (걸어서 8분)", "다음 09:13", "빠른 환승 1-1 (공덕에서 5호선)", "주변 열차 지연 반영"]
-    assert "빠른 환승" not in M.countdown(Judgment.HURRY, now=H(8, 55), target_arr=H(9, 6), next_arr=H(9, 13), rem_walk=480, basis="median", delay=0)
 
 
 def test_boarded_has_no_fast_transfer():

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from commute_mate.clock import hhmm
-from commute_mate.domain.departure import Judgment
 
 STATE_KO = {
     "pinged": "출근 알림을 보냈고 [나가요]를 기다리는 중",
-    "departing": "집을 나서 승차역으로 가는 중 (출발 카운트다운)",
+    "departing": "집을 나서 승차역으로 가는 중 (출발 목록에서 탈 열차를 고르는 중)",
     "riding": "열차를 타고 가는 중",
     "alighting": "곧 내릴 역 (하차 알림 중)",
     "transferring": "환승역에서 갈아탈 열차를 기다리는 중",
@@ -80,40 +81,56 @@ def reping(sid: int, version: int) -> tuple[str, list]:
     return ("🚪 나가셨어요? 집을 나설 때 눌러 주세요.", [[("나가요", cb(sid, version, "go")), ("오늘 쉼", cb(sid, version, "skip"))]])
 
 
-_HEAD = {
-    Judgment.CALM: "🚶 천천히 가도 돼요",
-    Judgment.HURRY: "🚶‍♂️ 서둘러요",
-    Judgment.RUN: "🏃 계속 걸어오셨다면 뛰면 가능해요",
-}
-_HEAD_ARRIVED = {Judgment.RUN: "🏃 아직 승강장이 아니면 뛰세요"}
+@dataclass(frozen=True)
+class DepartRow:
+    """출발 목록 한 줄. pace: "walk" | "fast" | "run" | "near" | None(걷는 시간이 지나 라벨을 뗌)."""
+
+    time: int  # 예상 도착(운행일 초)
+    delay: int
+    pace: str | None
+    auto: bool
+    key: str
 
 
-def countdown(
-    judgment: Judgment,
-    now: int,
-    target_arr: int,
-    next_arr: int | None,
-    rem_walk: int,
-    basis: str,
-    delay: int,
-    run_opt_arr: int | None = None,
-    fast: tuple[str, str, str] | None = None,
-    arrived: bool = False,
-) -> str:
-    """fast=(환승역, 갈아탈 호선, 빠른 환승 "칸-문"). 승차역에서 그 칸에 타야 하므로 출발 안내에 싣는다.
-    arrived: 걷는 시간을 다 썼다(계속 걸었다면 역에 닿았다). 판정은 그대로 두고 문구만 그 상황에 맞춘다."""
-    head = _HEAD_ARRIVED.get(judgment, _HEAD[judgment]) if arrived else _HEAD[judgment]
-    when = "곧 와요" if target_arr - now < 60 else f"까지 {_mins(target_arr - now)}분"
-    walk = "걸어왔다면 지금쯤 역 도착" if arrived else f"걸어서 {_mins(rem_walk)}분"
-    lines = [head, f"{hhmm(target_arr)} 열차{' ' if when == '곧 와요' else ''}{when} ({walk})"]
-    if run_opt_arr is not None:
-        lines.append(f"뛰면 {hhmm(run_opt_arr)}도 가능해요 (타면 [탔어요])")
-    if next_arr is not None:
-        lines.append(f"못 타면 다음 {hhmm(next_arr)}" if judgment is Judgment.RUN else f"다음 {hhmm(next_arr)}")
-    if fast is not None:
-        lines.append(fast_line(fast))
-    lines.append(basis_label(basis, delay))
+_PACE = {"walk": ("🚶", "걸어서"), "fast": ("🚶‍♂️", "빨리 걸으면"), "run": ("🏃", "뛰면"), "near": ("📍", "역 근처라면")}
+
+
+def _row(r: DepartRow) -> str:
+    icon, label = _PACE.get(r.pace or "", ("▫️", ""))
+    tail = " · ".join(x for x in (label, "자동" if r.auto else "") if x)
+    late = f" +{round(r.delay / 60)}분" if r.delay >= 60 else ""
+    return f"{icon} {hhmm(r.time)}{late}" + (f"  {tail}" if tail else "")
+
+
+def depart_list(left: int, station: str, rows: list[DepartRow], fast: str | None) -> str:
+    """[나가요] 뒤 출발 목록(12/15). 판정하지 않고 열차와 '집에서 나왔다면' 힌트만 보여 주고 사용자가 고른다."""
+    lines = [f"🚪 {hhmm(left)} 출발 · {station}", "", *(_row(r) for r in rows)]
+    auto = next((r for r in rows if r.auto), None)
+    if auto is not None:
+        lines += ["", f"안 고르면 {hhmm(auto.time)} 열차로 안내해요"]
+    if fast:
+        lines.append(fast)
     return "\n".join(lines)
+
+
+def depart_picked(left: int, station: str, picked: int, nexts: list[int], fast: str | None) -> str:
+    lines = [f"🚪 {hhmm(left)} 출발 · {station}", "", f"✅ {hhmm(picked)} 열차로 안내할게요"]
+    if nexts:
+        lines.append("다음 열차 " + " · ".join(hhmm(t) for t in nexts))
+    if fast:
+        lines.append(fast)
+    return "\n".join(lines)
+
+
+def depart_buttons(sid: int, version: int, rows: list[DepartRow]) -> list:
+    return [
+        [(hhmm(r.time), cb(sid, version, f"tg-{r.key}")) for r in rows],
+        [("탔어요", cb(sid, version, "board")), ("오늘 그만", cb(sid, version, "cancel"))],
+    ]
+
+
+def picked_buttons(sid: int, version: int) -> list:
+    return [[("다른 열차", cb(sid, version, "repick")), ("탔어요", cb(sid, version, "board"))], [("오늘 그만", cb(sid, version, "cancel"))]]
 
 
 def fast_line(fast: tuple[str, str, str]) -> str:
@@ -260,7 +277,6 @@ NOTHING_TO_UNDO = "되돌릴 것이 없어요."
 UNDONE = "↩️ 되돌렸어요."
 UNBOARDED = "✅ 아직 안 타신 걸로 바꿨어요. 탈 열차를 다시 안내할게요."
 TRAIN_GONE = "그 열차는 이미 떠났어요. 타셨다면 그 열차를 탔다고 알려 주세요."
-TOO_LATE = "그 열차는 지금 뛰어도 못 타요. 다른 열차를 골라 주세요."
 TRAIN_INFO_PENDING = "열차 정보를 아직 못 받았어요"
 UNKNOWN_ACTION = "할 수 없는 동작이에요."
 

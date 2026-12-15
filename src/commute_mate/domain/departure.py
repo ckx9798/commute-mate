@@ -9,8 +9,8 @@
     MISS는 낙관 기준으로만 낸다: 열차가 정시에 오고 정차 30초 동안 지금부터 뛰어도 못 탈 때.
     (비관 기준으로 MISS를 내면 탈 수 있는 열차를 너무 일찍 포기한다)
 
-목표 열차는 걸어서 탈 수 있는(CALM·HURRY) 첫 열차. 그보다 이른 RUN 열차는 "뛰면 ○○도 가능" 선택지로만 보여 준다.
-걸어서 탈 열차가 없으면 RUN 열차가 목표. 한번 목표가 된 열차는 MISS가 될 때까지 유지한다.
+출발 목록(12/15~)은 이 판정으로 열차를 버리지 않는다. 봇은 [나가요]를 어디서 눌렀는지 모르기 때문이다.
+판정은 [나가요] 시각 기준 라벨(Pace: 걸어서·빨리 걸으면·뛰면·역 근처라면)과 안 고르면 탈 자동 열차(auto_train)에만 쓴다.
 """
 
 from __future__ import annotations
@@ -29,7 +29,13 @@ class Judgment(str, Enum):
     MISS = "miss"
 
 
-SEVERITY = {Judgment.CALM: 0, Judgment.HURRY: 1, Judgment.RUN: 2, Judgment.MISS: 3}
+class Pace(str, Enum):
+    """출발 목록의 열차별 힌트. [나가요] 시각에 집에서 나왔다고 보고 어느 속도면 탈 수 있는지."""
+
+    WALK = "walk"
+    FAST = "fast"
+    RUN = "run"
+    NEAR = "near"  # 집에서라면 뛰어도 어려움. 역 근처면 탈 수 있어 버리지 않고 보여 준다
 
 
 @dataclass(frozen=True)
@@ -58,27 +64,23 @@ def judge(now: int, left_home_at: int, walk_s: int, run_s: int, margin_s: int, t
     return Judgment.MISS
 
 
-def plan_departure(
-    now: int,
-    left_home_at: int,
-    walk_s: int,
-    run_s: int,
-    margin_s: int,
-    trains: list[TrainETA],
-    held_key: str | None,
-) -> tuple[TrainETA | None, Judgment | None, TrainETA | None, TrainETA | None]:
-    """(목표 열차, 판정, 그다음 열차, 목표보다 이른 '뛰면 가능' 열차)."""
-    trains = sorted(trains, key=lambda x: x.board_expected)
-    judged = [(tr, judge(now, left_home_at, walk_s, run_s, margin_s, tr)) for tr in trains]
+def pace(left_home_at: int, walk_s: int, run_s: int, margin_s: int, train: TrainETA) -> Pace:
+    """[나가요] 시각 기준 라벨. 걷기·빨리 걷기((걷기 + 뛰기) ÷ 2)·뛰기 순으로 judge와 같은 여유로 본다."""
     walkable = (Judgment.CALM, Judgment.HURRY)
-    pick = next((i for i, (tr, jd) in enumerate(judged) if tr.key == held_key and jd is not Judgment.MISS), None)
-    if pick is None:
-        pick = next((i for i, (_, jd) in enumerate(judged) if jd in walkable), None)
-    if pick is None:
-        pick = next((i for i, (_, jd) in enumerate(judged) if jd is Judgment.RUN), None)
-    if pick is None:
-        return None, None, None, None
-    target, jd = judged[pick]
-    nxt = judged[pick + 1][0] if pick + 1 < len(judged) else None
-    run_opt = next((tr for tr, j in judged[:pick] if j is Judgment.RUN), None)
-    return target, jd, nxt, run_opt
+    if judge(left_home_at, left_home_at, walk_s, run_s, margin_s, train) in walkable:
+        return Pace.WALK
+    if judge(left_home_at, left_home_at, (walk_s + run_s) // 2, run_s, margin_s, train) in walkable:
+        return Pace.FAST
+    if judge(left_home_at, left_home_at, walk_s, run_s, margin_s, train) is Judgment.RUN:
+        return Pace.RUN
+    return Pace.NEAR
+
+
+def auto_train(labeled: list[tuple[TrainETA, Pace]]) -> TrainETA | None:
+    """안 고르면 탈 열차: 도착순으로 걸어서 → 빨리 걸으면 → 뛰면 탈 첫 열차, 없으면 첫 열차."""
+    ordered = sorted(labeled, key=lambda x: x[0].board_expected)
+    for want in (Pace.WALK, Pace.FAST, Pace.RUN):
+        hit = next((tr for tr, p in ordered if p is want), None)
+        if hit is not None:
+            return hit
+    return ordered[0][0] if ordered else None

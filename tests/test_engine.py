@@ -161,10 +161,12 @@ async def test_full_morning_without_realtime(env):
     await eng.tick()
     s = session(store)
     assert s.state is State.DEPARTING
-    # 걸어서 탈 첫 열차는 08:16(천천히), 08:12는 뛰면 가능한 선택지. 시간표 기준(여유 120초)
-    countdown = [x for x in msgr.sent if "열차까지" in x.text][0]
-    assert "천천히" in countdown.text and "08:16 열차까지" in countdown.text
-    assert "뛰면 08:12도 가능" in countdown.text and "시간표 기준" in countdown.text
+    # 12/15: 판정 대신 출발 목록. 라벨은 [나가요] 시각에 집에서 나왔다고 본 힌트, 자동 열차는 걸어서 탈 첫 열차
+    listing = [x for x in msgr.sent if x.text.startswith("🚪")][0]
+    assert listing.text.split("\n") == [
+        "🚪 08:05 출발 · 신도림", "", "📍 08:08  역 근처라면", "🏃 08:12  뛰면", "🚶 08:16  걸어서 · 자동", "", "안 고르면 08:16 열차로 안내해요",
+    ]
+    assert [t for t, _ in listing.buttons[0]] == ["08:08", "08:12", "08:16"]
 
     await run_until(eng, clock, kst(2026, 12, 9, 8, 15, 30))
     cds = [t for t in msgr.texts(USER) if t.startswith("⏱")]
@@ -273,8 +275,8 @@ async def test_realtime_delay_moves_target_and_labels_basis(env):
     pos.rows = [{"updnLine": "0", "statnId": "1002000236", "statnNm": "영등포구청", "trainNo": "2102", "trainSttus": "1", "recptnDt": "2026-12-09 08:05:00"}]
     await eng.on_text(USER, "나가요")
     await eng.tick()
-    text = [x for x in msgr.sent if "열차까지" in x.text][0].text
-    assert "08:09 열차까지" in text and "실시간 반영(+1분)" in text
+    text = [x for x in msgr.sent if x.text.startswith("🚪")][0].text
+    assert "🚶 08:09 +1분  걸어서 · 자동" in text
 
 
 async def test_next_boarded_switches_train(env):
@@ -591,7 +593,8 @@ async def test_next_without_target_picks_upcoming_train_not_first_of_day(env):
     from dataclasses import replace as _r
     store.save_session(_r(session(store), target_key=None))  # 목표를 못 고른 상태(열차 정보 없음 안내 뒤)
     clock.set(kst(2026, 12, 9, 8, 30))
-    await eng.on_callback(USER, cb_for(msgr, "next"))
+    s = session(store)
+    await eng.on_callback(USER, M.cb(s.id, s.version, "next"))  # 지난 메시지의 [다음 열차 탈게요]
     s = session(store)
     assert s.state is State.DEPARTING
     assert int(s.target_key.split("@")[1]) >= H(8, 30)
@@ -689,8 +692,8 @@ async def test_cancel_button_on_countdown_then_undo(env):
     pos.fail = True
     clock.set(kst(2026, 12, 9, 8, 5))
     await eng.on_text(USER, "나가요")
-    countdown = [x for x in msgr.sent if "열차까지" in x.text][0]
-    assert any(d.endswith(":cancel") for row in countdown.buttons for _, d in row)
+    listing = [x for x in msgr.sent if x.text.startswith("🚪")][0]
+    assert any(d.endswith(":cancel") for row in listing.buttons for _, d in row)
     await eng.on_callback(USER, cb_for(msgr, "cancel"))
     assert session(store).state is State.CANCELLED
     await eng.on_callback(USER, cb_for(msgr, "undo"))
@@ -789,8 +792,8 @@ async def test_fast_transfer_only_before_boarding(env):
     await eng.on_callback(USER, cb_for(msgr, "go"))
     await run_until(eng, clock, kst(2026, 12, 9, 8, 24, 15))
     texts = msgr.texts(USER)
-    countdown = [x for x in msgr.sent if "열차까지" in x.text][0]
-    assert "빠른 환승 3-2 (신림에서 신림선)" in countdown.text  # 타기 전에 알아야 그 칸에서 탄다
+    listing = [x for x in msgr.sent if x.text.startswith("🚪")][0]
+    assert "빠른 환승 3-2 (신림에서 신림선)" in listing.text  # 타기 전에 알아야 그 칸에서 탄다
     boarded = [t for t in texts if t.startswith("✅")][0]
     assert "신림에서 신림선 갈아타기 → 서울대벤처타운 08:33쯤 도착" in boarded and "빠른 환승" not in boarded
     assert "🔔 다음 역이 신림이에요. 신림선으로 갈아탈 준비하세요" in texts
@@ -986,3 +989,75 @@ async def test_first_alert_goes_early_when_train_seen_at_that_station(env):
                  "recptnDt": "2026-12-09 08:19:00"}]
     await run_until(eng, clock, kst(2026, 12, 9, 8, 19, 45))
     assert any(t.startswith("🔔 구로디지털단지예요. 2정거장 뒤 신림") for t in msgr.texts(USER))
+
+
+# ---- 12/15 출발 목록: 판단 대신 선택 ----
+
+def listings(msgr):
+    return [x for x in msgr.sent if x.chat_id == USER and x.text.startswith("🚪")]
+
+
+async def test_pick_from_list_edits_it_and_counts_down_that_train(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    first = listings(msgr)[0]
+    pick = [d for t, d in first.buttons[0] if t == "08:12"][0]
+    assert await eng.on_callback(USER, pick) is None
+    s = session(store)
+    assert s.target_key.startswith("2103@") and s.target_judgment == "user"
+    assert first.edits[-1].split("\n") == ["🚪 08:05 출발 · 신도림", "", "✅ 08:12 열차로 안내할게요", "다음 열차 08:16 · 08:20"]
+    assert [d.rsplit(":", 1)[1] for row in first.buttons for _, d in row] == ["repick", "board", "cancel"]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 11, 30))
+    assert [t for t in msgr.texts(USER) if t.startswith("⏱")][-1] == "⏱ 08:12 열차가 1분 뒤 신도림에 와요"
+    assert len(listings(msgr)) == 1  # 고쳐 쓰기만 했다
+
+
+async def test_repick_returns_to_list(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    first = listings(msgr)[0]
+    await eng.on_callback(USER, [d for t, d in first.buttons[0] if t == "08:12"][0])
+    await eng.on_callback(USER, cb_for(msgr, "repick"))
+    s = session(store)
+    assert s.target_key.startswith("2104@") and s.target_judgment == "auto"
+    assert "🚶 08:16  걸어서 · 자동" in first.edits[-1]
+
+
+async def test_auto_train_is_fixed_until_it_departs(env):
+    # 시뮬레이션(12/15): 자동 열차를 매번 다시 고르면 3분 전 알림을 보낸 뒤 다음 열차로 바뀌었다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    auto = session(store).target_key
+    for m in (8, 11, 13, 14):
+        await run_until(eng, clock, kst(2026, 12, 9, 8, m))
+        assert session(store).target_key == auto
+
+
+async def test_labels_fixed_then_removed_after_walk_time(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 9))  # 08:08 열차가 지나 목록이 한 칸 밀림
+    first = listings(msgr)[0]
+    assert "🏃 08:12  뛰면" in first.edits[-1] and "🚶 08:16  걸어서 · 자동" in first.edits[-1]  # 4분 걸은 뒤에도 라벨은 그대로
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 13, 5))  # 걷기 8분이 지남
+    assert first.edits[-1].split("\n")[2:4] == ["▫️ 08:16  자동", "▫️ 08:20"]
+
+
+async def test_unboard_sends_fresh_list(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    clock.set(kst(2026, 12, 9, 8, 12, 20))
+    await eng.on_text(USER, "탔어요")
+    await eng.change(USER, "not_boarded")
+    await eng.tick()
+    assert len(listings(msgr)) == 2 and session(store).state is State.DEPARTING

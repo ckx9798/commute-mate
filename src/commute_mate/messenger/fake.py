@@ -47,6 +47,8 @@ class FakeMessenger:
         for s in self.sent:
             if s.message_id == message_id:
                 s.edits.append(text)
+                if buttons is not None:
+                    s.buttons = buttons  # 텔레그램처럼 고쳐 쓰면 버튼도 바뀐다
                 return
         raise SendFailed("no such message")
 
