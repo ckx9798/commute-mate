@@ -24,7 +24,7 @@ from typing import Protocol
 import holidays
 
 from commute_mate import messages as M
-from commute_mate.clock import Clock, service_date, service_seconds
+from commute_mate.clock import Clock, hhmm, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import SEVERITY, TOLERANCE_S, Judgment, TrainETA, judge, plan_departure
 from commute_mate.domain.onboarding import MAX_HOME_M, walk_run_from_distance
@@ -61,7 +61,9 @@ VERSIONED_ACTIONS = ("unboard", "undo", "other", "next", "ack")
 TAP_LOOKBACK_S = 180  # [탔어요]를 누르기 이만큼 전까지 떠난 열차는 탔을 법한 열차로 본다
 TIME_MATCH_S = 120  # "08:41"처럼 시각으로 가리킨 열차를 찾을 때 허용 오차
 USER_TARGET = "user"  # 환승 중 사용자가 정정으로 고른 목표(target_judgment). 엔진이 다시 고르지 않는다
-CHANGE_ACTIONS = ("boarded", "target", "not_boarded", "depart_time", "stop", "skip", "undo")
+CHANGE_ACTIONS = ("go", "boarded", "target", "not_boarded", "depart_time", "usual_depart", "stop", "skip", "undo")
+GO_BACK_MAX_S = 3600  # go: 이보다 전에 나온 시각은 받지 않는다(탈 열차 판단이 무의미)
+GO_AHEAD_S = 120  # go: 이보다 뒤 시각이면 "그때 나간다"로 보고 오늘 출발 시각을 바꾼다
 _KR = holidays.country_holidays("KR")
 
 
@@ -786,7 +788,7 @@ class Engine:
         return best if best is not None and min(gap(best)) <= TIME_MATCH_S else None
 
     async def change(self, chat: int, action: str, train: str | None = None, time: str | None = None) -> ChangeResult:
-        """탄 열차·목표 열차·아직 안 탔음·그만·쉼·되돌리기. 버튼과 Hermes 도구가 부른다. 정정 규칙은 여기 한 곳에 둔다."""
+        """출발·탄 열차·목표 열차·아직 안 탔음·출발 시각·그만·쉼·되돌리기. 버튼과 Hermes 도구가 부른다. 정정 규칙은 여기 한 곳에 둔다."""
         async with self._lock(chat):
             return await self._change(chat, action, train, time)
 
@@ -798,8 +800,12 @@ class Engine:
             return ChangeResult(False, M.NO_ROUTE)
         sd, now = self._now()
         s = self.store.get_session(chat, str(sd))
+        if action == "go":
+            return await self._change_go(chat, s, sd, now, time)
         if action == "depart_time":
             return await self._change_depart(chat, s, sd, now, time)
+        if action == "usual_depart":
+            return await self._change_usual(chat, s, sd, now, time)
         if action == "skip":
             s = s or self.store.get_or_create_session(chat, str(sd))
             s2, ok = apply(s, Ev.SKIP, now)
@@ -876,6 +882,49 @@ class Engine:
         s = s or self.store.get_or_create_session(chat, str(sd))
         s2 = replace(s, state=State.PINGED, depart_at=dep, version=s.version + 1)
         return await self._commit(s, s2, sd, now, "depart_time", M.changed_depart(dep, dep - self.cfg.ping_lead_s, now))
+
+    async def _change_go(self, chat: int, s: Session | None, sd: date, now: int, time: str | None) -> ChangeResult:
+        """[나가요]와 같다. time은 집을 나선 시각(없으면 지금). 그 시각부터 걸었다고 보고 탈 열차를 고른다.
+        GO_AHEAD_S보다 뒤 시각이면 "그때 나간다"는 뜻이라 오늘 출발 시각 바꾸기로 넘긴다."""
+        left = now
+        if time:
+            left = _parse_hhmm(time.strip())
+            if left is None:
+                return ChangeResult(False, M.WHICH_TIME)
+            if left > now + GO_AHEAD_S:
+                return await self._change_depart(chat, s, sd, now, time)
+            if left < now - GO_BACK_MAX_S:
+                return ChangeResult(False, M.GO_TOO_OLD)
+            left = min(left, now)
+        if s is not None and s.state is State.DONE:
+            return ChangeResult(False, M.ALREADY_DONE)
+        if s is not None and s.state in LIVE:
+            return ChangeResult(False, M.ALREADY_LEFT)
+        s = s or self.store.get_or_create_session(chat, str(sd))
+        s2, ok = apply(s, Ev.GO, left)
+        if not ok:
+            return ChangeResult(False, M.cant_change(s.state.value))
+        return await self._commit(s, s2, sd, now, "go", M.went(left))
+
+    async def _change_usual(self, chat: int, s: Session | None, sd: date, now: int, time: str | None) -> ChangeResult:
+        """평소(매 출근일) 출발 시각을 바꾼다. 오늘 출근 알림이 이미 갔거나 오늘만 바꾼 시각이 있으면 오늘은 그대로 두고
+        (재질문·만료가 새 시각으로 갑자기 당겨지지 않게 오늘 세션에 원래 시각을 고정) 다음 출근부터 적용한다."""
+        dep = _parse_hhmm((time or "").strip())
+        if dep is None or dep >= 24 * 3600:
+            return ChangeResult(False, M.WHICH_TIME)
+        route = self.store.get_route(chat) or {}
+        old = self._depart_s(route)
+        today = self._commute_day(route, sd) and (
+            s is None or (s.state is State.PINGED and s.depart_at is None and self.store.status(s.id, s.version, "ping", 1) is None)
+        )
+        if s is not None and s.depart_at is None and not today:
+            self.store.save_session(replace(s, depart_at=old))
+        self.store.save_route(chat, {**route, "depart_time": hhmm(dep)})
+        self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}  # 열차 정보 캐시가 경로를 들고 있다
+        self.store.log_event(s.id if s else None, "change", {"action": "usual_depart", "from": hhmm(old), "to": hhmm(dep)})
+        text = M.changed_usual(dep, dep - self.cfg.ping_lead_s, today)
+        await self._say(chat, text)
+        return ChangeResult(True, text)
 
     async def _commit(
         self, prev: Session, s2: Session, sd: date, now: int, action: str, text: str, train: str | None = None, other: bool = False,
@@ -1246,11 +1295,15 @@ class Engine:
         return M.STALE
 
     async def status_context(self, chat: int) -> str | None:
-        """출근 중([나가요]부터 도착까지)이면 지금 상황 몇 줄, 아니면 None. Hermes가 사용자 메시지마다 붙인다."""
+        """Hermes가 허용 사용자의 메시지마다 붙이는 출근 메이트 메모: 오늘 상태와 GPT의 역할·규칙.
+        출근 전에도 붙인다. 봇 알림은 GPT 대화 기록에 없어서 이 메모가 없으면 GPT가 오늘 상황을 지어낸다(12/15)."""
         sd, now = self._now()
+        route = self.store.get_route(chat)
+        if route is None:
+            return M.context_no_route(now)
         s = self.store.get_session(chat, str(sd))
         if s is None or s.state not in LIVE:
-            return None
+            return M.context_note(now, self._idle_line(route, s, sd))
         ctx = await self._ctx(chat, sd, self._session_leg(s))
         state_ko = M.STATE_KO.get(s.state.value, s.state.value)
         if ctx is None:
@@ -1264,6 +1317,18 @@ class Engine:
             (self._board_exp(ctx, train, now), train.train_no) if train else None,
             ctx.names[ctx.path[-1]], eta, self._choices(ctx, now),
         )
+
+    def _idle_line(self, route: dict, s: Session | None, sd: date) -> str:
+        """출근 중이 아닐 때 오늘 상태 한 줄."""
+        usual = route["depart_time"]
+        if s is not None and s.state is not State.PINGED:
+            return M.STATE_KO.get(s.state.value, s.state.value)
+        if not self._commute_day(route, sd):
+            return f"오늘은 출근 요일이 아님 · 평소 출발 {usual}"
+        dep = s.depart_at if s is not None and s.depart_at is not None else self._depart_s(route)
+        sent = s is not None and self.store.status(s.id, s.version, "ping", 1) in ("sent", "unknown")
+        when = f"오늘만 출발 {hhmm(dep)} (평소 {usual})" if s is not None and s.depart_at is not None else f"평소 출발 {usual}"
+        return f"시작 전 · 출근 알림 {hhmm(dep - self.cfg.ping_lead_s)} {'보냄' if sent else '예정'} · {when}"
 
     async def reset_today(self, chat: int) -> None:
         """시험용. 오늘 세션을 지우고 그 chat의 열차 정보 캐시를 버린다. 같은 날 [나가요]부터 다시 할 수 있다."""

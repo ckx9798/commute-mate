@@ -48,22 +48,22 @@ SCHEMAS = {
 
 SCHEMAS["commute_change"] = {
     "description": (
-        "오늘 출근 알림을 고친다. 사용자가 탄 열차('앞 열차 탔어', '8시 41분 거 탔어'), 탈 열차('다음 열차 탈게'), "
-        "오늘 출발 시각('오늘 9시에 나갈게', [나가요] 전에만), 아직 안 탔음, 오늘 그만, 오늘 쉼, 되돌리기를 말할 때 쓴다. "
-        "바로 적용되고, 결과는 봇이 [되돌리기] 버튼과 함께 따로 보내니 너의 답은 한 줄로 짧게 한다. "
+        "오늘 출근을 시작하거나 고치고, 평소 출발 시각을 바꾼다. 정해진 문장이 아니라 사용자 말의 뜻으로 어느 action인지 판단해 부른다. "
+        "바로 적용되고, 결과는 봇이 따로 보내니(정정은 [되돌리기] 버튼과 함께) 너의 답은 한 줄로 짧게 한다. "
         "ok가 false이고 choices가 있으면 그 열차들(시각·상태)을 보여 주고 사용자에게 고르게 한 뒤 고른 열차의 key로 다시 부른다. "
-        "경로 자체(승차역·하차역·환승)는 바꿀 수 없다. 사용자에게 /start로 다시 등록하라고 안내한다."
+        "경로 자체(승차역·하차역·환승)와 출근 요일은 바꿀 수 없다. 사용자에게 /start로 다시 등록하라고 안내한다."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "action": {
                 "type": "string", "enum": list(CHANGE_ACTIONS),
-                "description": "boarded: 탄 열차 / target: 탈 열차([나가요] 뒤, 타기 전) / not_boarded: 아직 안 탔음 / "
-                               "depart_time: 오늘 출발 시각([나가요] 전) / stop: 오늘 그만 / skip: 오늘 쉼 / undo: 직전 변경 되돌리기",
+                "description": "go: 집을 나섰음·출근 시작([나가요]와 같다. 출근 알림 전에도 된다) / boarded: 탄 열차 / "
+                               "target: 탈 열차([나가요] 뒤, 타기 전) / not_boarded: 아직 안 탔음 / depart_time: 오늘만 출발 시각([나가요] 전) / "
+                               "usual_depart: 평소(매 출근일) 출발 시각, 출근 알림은 그 15분 전 / stop: 오늘 그만 / skip: 오늘 쉼 / undo: 직전 변경 되돌리기",
             },
             "train": {"type": "string", "description": "boarded·target의 열차: 승차역 시각 'HH:MM'(예: '08:41'), 'prev'(지금 열차의 앞 열차), 'next'(다음 열차), 또는 choices의 key"},
-            "time": {"type": "string", "description": "depart_time의 출발 시각 'HH:MM'"},
+            "time": {"type": "string", "description": "'HH:MM'. go: 집을 나선 시각(지금이면 생략, 앞으로의 시각이면 오늘 출발 시각이 된다) / depart_time·usual_depart: 출발 시각"},
         },
         "required": ["action"],
     },

@@ -140,5 +140,5 @@ def test_register_tools_with_plugin_adds_change(tmp_path):
     names = register_tools(ctx, cfg, CommutePlugin(cfg))
     assert names == ["commute_route", "commute_today", "commute_history", "commute_change"]
     schema = ctx.tools["commute_change"]["schema"]["parameters"]
-    assert schema["required"] == ["action"] and "depart_time" in schema["properties"]["action"]["enum"]
+    assert schema["required"] == ["action"] and {"depart_time", "go", "usual_depart"} <= set(schema["properties"]["action"]["enum"])
     assert register_tools(FakeCtx(), cfg) == ["commute_route", "commute_today", "commute_history"]

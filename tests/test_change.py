@@ -197,20 +197,6 @@ async def test_depart_time_refused_on_weekend_and_past_time(env):
     assert r.ok is False and r.text == M.TIME_PASSED
 
 
-async def test_status_context_only_while_commuting(env):
-    eng, store, msgr, clock, pos = env
-    pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
-    assert await eng.status_context(USER) is None
-    await eng.on_text(USER, "나가요")
-    text = await eng.status_context(USER)
-    assert text.startswith("[출근 메이트 · 지금 08:05]") and "commute_change" in text and "탈 열차: 08:16" in text
-    clock.set(kst(2026, 12, 9, 8, 12, 20))
-    await eng.on_text(USER, "탔어요")
-    text = await eng.status_context(USER)
-    assert "탄 열차: 08:12 (2103호) → 신림 08:19 도착 예정" in text and "주변 열차:" in text
-
-
 # ---- 최종 리뷰 수정 ----
 
 async def test_undo_after_auto_board_is_refused(env):
@@ -312,3 +298,160 @@ async def test_target_too_late_is_refused(env):
     r = await eng.change(USER, "target", "08:12")
     assert r.ok is False and r.text == M.TOO_LATE
     assert session(store).target_key.startswith("2104@")
+
+
+# ---- 출발(go)·평소 출발 시각(usual_depart): Hermes GPT가 뜻으로 판단해 부른다 ----
+
+async def test_go_before_ping_starts_commute(env):
+    # 출근 알림(07:55) 전에 일찍 나간 날: 알림을 기다리지 않고 바로 출근을 시작한다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 7, 40))
+    r = await eng.change(USER, "go")
+    assert r.ok and r.text == "✅ 07:40에 나온 것으로 출근을 시작했어요."
+    s = session(store)
+    assert s.state is State.DEPARTING and s.left_home_at == 7 * 3600 + 40 * 60
+    assert any(has_button(x, "undo") for x in msgr.sent if x.text == r.text)
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 0))
+    assert pings(msgr) == 0
+
+
+async def test_go_with_past_time_counts_from_that_time(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 14))
+    r = await eng.change(USER, "go", time="08:00")
+    assert r.ok and r.text == "✅ 08:00에 나온 것으로 출근을 시작했어요."
+    assert session(store).left_home_at == 8 * 3600
+
+
+async def test_go_with_future_time_moves_today_departure(env):
+    # "8시 40분에 나갈게"를 go로 불러도 오늘 출발 시각 바꾸기로 처리한다
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 9, 7, 30))
+    r = await eng.change(USER, "go", time="08:40")
+    assert r.ok and r.text.startswith("✅ 오늘 출발을 08:40으로 바꿨어요")
+    s = session(store)
+    assert s.state is State.PINGED and s.depart_at == 8 * 3600 + 40 * 60
+
+
+async def test_go_refuses_time_over_an_hour_ago_and_bad_time(env):
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 9, 8, 14))
+    r = await eng.change(USER, "go", time="07:10")
+    assert r.ok is False and r.text == M.GO_TOO_OLD
+    r = await eng.change(USER, "go", time="8시")
+    assert r.ok is False and r.text == M.WHICH_TIME
+    s = session(store)
+    assert s is None or s.state is State.PINGED
+
+
+async def test_go_refused_while_commuting_and_after_arrival(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    left = session(store).left_home_at
+    r = await eng.change(USER, "go", time="08:00")
+    assert r.ok is False and r.text == M.ALREADY_LEFT
+    assert session(store).left_home_at == left
+    store.save_session(replace(session(store), state=State.DONE))
+    assert (await eng.change(USER, "go")).text == M.ALREADY_DONE
+
+
+async def test_go_after_skip_and_undo_back_to_waiting(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 7, 40))
+    assert (await eng.change(USER, "skip")).ok
+    assert (await eng.change(USER, "go")).ok
+    assert session(store).state is State.DEPARTING
+    assert (await eng.change(USER, "undo")).ok
+    assert session(store).state is State.SKIPPED
+
+
+async def test_usual_depart_before_ping_applies_today(env):
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 9, 7, 0))
+    r = await eng.change(USER, "usual_depart", time="07:40")
+    assert r.ok and r.text == "✅ 평소 출발을 07:40으로 바꿨어요. 출근 알림은 07:25에 가요. 오늘부터 적용돼요."
+    assert store.get_route(USER)["depart_time"] == "07:40"
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 24, 45))
+    assert pings(msgr) == 0
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 25, 30))
+    assert pings(msgr) == 1
+
+
+async def test_usual_depart_after_ping_keeps_today(env):
+    # 오늘 알림이 이미 갔으면 오늘은 원래 시각 그대로(재질문·만료 시각이 흔들리지 않게), 다음 출근부터 새 시각
+    eng, store, msgr, clock, pos = env
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 55, 30))
+    assert pings(msgr) == 1
+    clock.set(kst(2026, 12, 9, 8, 0))
+    r = await eng.change(USER, "usual_depart", time="7:30")
+    assert r.ok and r.text.endswith("다음 출근부터 적용돼요.")
+    assert store.get_route(USER)["depart_time"] == "07:30"
+    s = session(store)
+    assert s.state is State.PINGED and s.depart_at == 8 * 3600 + 10 * 60
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 14, 30))
+    assert not any("나가셨어요?" in t for t in msgr.texts(USER))  # 새 시각(07:30) 기준 재질문이 바로 오지 않는다
+
+
+async def test_usual_depart_keeps_today_depart_override(env):
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 9, 7, 0))
+    assert (await eng.change(USER, "depart_time", time="09:00")).ok
+    r = await eng.change(USER, "usual_depart", time="07:40")
+    assert r.ok and r.text.endswith("다음 출근부터 적용돼요.")
+    assert session(store).depart_at == 9 * 3600
+
+
+async def test_usual_depart_bad_time_and_weekend(env):
+    eng, store, msgr, clock, pos = env
+    r = await eng.change(USER, "usual_depart", time="25:00")
+    assert r.ok is False and r.text == M.WHICH_TIME
+    assert store.get_route(USER)["depart_time"] == "08:10"
+    clock.set(kst(2026, 12, 12, 9, 0))  # 토요일
+    r = await eng.change(USER, "usual_depart", time="07:50")
+    assert r.ok and r.text.endswith("다음 출근부터 적용돼요.")
+    assert store.get_route(USER)["depart_time"] == "07:50"
+
+
+# ---- GPT에 붙는 '지금 상황': 출근 전에도 늘 ----
+
+async def test_status_context_before_start_has_role_and_go_rule(env):
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 9, 7, 40))
+    text = await eng.status_context(USER)
+    assert text.startswith("[출근 메이트 · 지금 07:40] 시작 전 · 출근 알림 07:55 예정 · 평소 출발 08:10")
+    assert "이 텔레그램 대화가 곧 출근 메이트 봇" in text and "action=go" in text and "/start" in text
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 55, 30))
+    assert "시작 전 · 출근 알림 07:55 보냄 · 평소 출발 08:10" in await eng.status_context(USER)
+
+
+async def test_status_context_other_days_and_states(env):
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 9, 7, 0))
+    await eng.change(USER, "depart_time", time="09:00")
+    assert "시작 전 · 출근 알림 08:45 예정 · 오늘만 출발 09:00 (평소 08:10)" in await eng.status_context(USER)
+    await eng.change(USER, "skip")
+    assert M.STATE_KO["skipped"] in await eng.status_context(USER)
+    clock.set(kst(2026, 12, 12, 8, 0))  # 토요일
+    assert "오늘은 출근 요일이 아님 · 평소 출발 08:10" in await eng.status_context(USER)
+    store.db.execute("DELETE FROM routes WHERE chat_id=?", (USER,))
+    text = await eng.status_context(USER)
+    assert "경로가 아직 없음" in text and "/start" in text
+
+
+async def test_status_context_while_commuting(env):
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    text = await eng.status_context(USER)
+    assert text.startswith("[출근 메이트 · 지금 08:05]") and "commute_change" in text and "탈 열차: 08:16" in text
+    assert "이 텔레그램 대화가 곧 출근 메이트 봇" in text
+    clock.set(kst(2026, 12, 9, 8, 12, 20))
+    await eng.on_text(USER, "탔어요")
+    text = await eng.status_context(USER)
+    assert "탄 열차: 08:12 (2103호) → 신림 08:19 도착 예정" in text and "주변 열차:" in text

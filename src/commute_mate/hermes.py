@@ -11,7 +11,7 @@
   정정 1개(commute_change). 도구는 부른 사람 자신의 출근만 다룬다(caller_chat).
 - 도구와 pre_llm_call 훅은 게이트웨이의 다른 스레드에서 불린다. 엔진은 게이트웨이 루프 위에 있으므로
   잡아 둔 루프로 코루틴을 넘겨(run_coroutine_threadsafe) 부른다(CommutePlugin.call).
-- pre_llm_call: 출근 중이면 사용자 메시지마다 지금 상황(Engine.status_context)을 붙인다.
+- pre_llm_call: 허용 사용자의 메시지마다 출근 메이트 메모(Engine.status_context: 오늘 상태와 GPT의 역할·규칙)를 붙인다.
 - 단독 봇과 같은 잠금 파일을 잡아, 같은 DB로 엔진 두 개가 동시에 돌지 않게 한다.
 
 설정은 이 레포의 .env(단독 봇과 같은 파일)에서 읽는다. 프로세스 환경변수가 있으면 그것이 이기고,
@@ -336,7 +336,7 @@ class CommutePlugin:
         }
 
     def pre_llm_call(self, platform: str = "", sender_id: str = "", **_) -> dict | None:
-        """Hermes 훅. 출근 중인 허용 사용자의 메시지에 지금 상황을 붙인다. 실패하면 아무것도 붙이지 않는다."""
+        """Hermes 훅. 허용 사용자의 메시지에 출근 메이트 메모(오늘 상태·역할·규칙)를 붙인다. 출근 전에도 붙인다. 실패하면 아무것도 붙이지 않는다."""
         if (platform or "").strip().lower() != "telegram":
             return None
         raw = str(sender_id or "").strip()

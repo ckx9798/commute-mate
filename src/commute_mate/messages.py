@@ -306,6 +306,17 @@ ALREADY_LEFT = "이미 나가셨어요. 탈 열차를 바꾸려면 '다음 열�
 WHICH_TIME = "몇 시에 나가실지 '08:40'처럼 알려 주세요."
 
 
+GO_TOO_OLD = "나온 시각이 1시간보다 전이면 탈 열차를 맞출 수 없어요. 지금 기준으로 시작하려면 시각 없이 다시 요청하세요."
+
+
+def went(left: int) -> str:
+    return f"✅ {hhmm(left)}에 나온 것으로 출근을 시작했어요."
+
+
+def changed_usual(dep: int, ping_at: int, today: bool) -> str:
+    return f"✅ 평소 출발을 {hhmm(dep)}으로 바꿨어요. 출근 알림은 {hhmm(ping_at)}에 가요. {'오늘부터' if today else '다음 출근부터'} 적용돼요."
+
+
 def changed_depart(dep: int, ping_at: int, now: int) -> str:
     when = f"{hhmm(ping_at)}에 알려 드릴게요" if ping_at > now else "곧 출근 알림을 보낼게요"
     return f"✅ 오늘 출발을 {hhmm(dep)}으로 바꿨어요. {when}"
@@ -315,11 +326,30 @@ RESET = "오늘 세션을 지웠어요. [나가요]부터 다시 시험할 수 �
 _CHOICE_KO = {"departed": "떠남", "platform": "승강장", "coming": "곧 옴"}
 
 
+# Hermes GPT에 붙는 메모의 역할·규칙. 봇 알림은 GPT 대화 기록에 없어서 이 메모가 GPT가 아는 오늘의 전부다.
+CONTEXT_RULES = (
+    "이 텔레그램 대화가 곧 출근 메이트 봇이다. 출근·하차 알림은 봇이 직접 보내서 너의 대화 기록에는 없다. "
+    "오늘 출근 일은 이 메모와 commute_* 도구로만 판단하고 지어내지 않는다.",
+    "집을 나섰거나 출근을 시작하려는 뜻이면 표현과 상관없이 commute_change(action=go)를 부른다(나온 시각을 말했으면 time='HH:MM'). "
+    "평소 출발 시각을 바꾸려는 뜻이면 action=usual_depart. /start는 경로를 처음부터 다시 등록하는 명령이라 출발·시작 요청에 안내하지 않는다.",
+    "열차나 출발을 바꾸려면 commute_change 도구를 쓰세요. 결과는 봇이 따로 보내니 답은 한 줄로 하세요.",
+)
+
+
+def context_note(now: int, state_line: str, extra: list[str] | None = None) -> str:
+    return "\n".join([f"[출근 메이트 · 지금 {hhmm(now)}] {state_line}", *(extra or []), *CONTEXT_RULES])
+
+
+def context_no_route(now: int) -> str:
+    return (f"[출근 메이트 · 지금 {hhmm(now)}] 출근 경로가 아직 없음. 이 텔레그램 대화가 곧 출근 메이트 봇이고, "
+            "출근 알림을 받으려면 이 대화에 /start를 보내 경로를 등록한다.")
+
+
 def status_context(
     now: int, state_ko: str, target: tuple[int, str] | None, boarded: tuple[int, str] | None, alight: str, eta: int | None, choices: list,
 ) -> str:
-    """Hermes pre_llm_call로 사용자 메시지 뒤에 붙는 지금 상황. target·boarded = (승차 시각, 열차 번호)."""
-    lines = [f"[출근 메이트 · 지금 {hhmm(now)}] {state_ko}"]
+    """출근 중일 때 Hermes pre_llm_call로 사용자 메시지 뒤에 붙는 메모. target·boarded = (승차 시각, 열차 번호)."""
+    lines = []
     if boarded is not None:
         lines.append(f"탄 열차: {hhmm(boarded[0])} ({boarded[1]}호)" + (f" → {alight} {hhmm(eta)} 도착 예정" if eta is not None else ""))
     elif target is not None:
@@ -327,5 +357,4 @@ def status_context(
     if choices:
         near = [f"{hhmm(c.board_at)} {_CHOICE_KO.get(c.status, c.status)}" + (f"(+{round(c.delay / 60)}분)" if c.delay >= 60 else "") for c in choices]
         lines.append("주변 열차: " + " · ".join(near))
-    lines.append("열차나 출발을 바꾸려면 commute_change 도구를 쓰세요. 결과는 봇이 따로 보내니 답은 한 줄로 하세요.")
-    return "\n".join(lines)
+    return context_note(now, state_ko, lines)
