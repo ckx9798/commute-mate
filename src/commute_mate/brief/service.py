@@ -30,6 +30,7 @@ SEND_AT_S = 7 * 3600
 FALLBACK_AT_S = 7 * 3600 + 10 * 60
 CUTOFF_S = 9 * 3600
 RETRY_S = 300
+PREP_TIMEOUT_S = 90  # 준비 한 부분(뉴스, 역 하나의 날씨)의 마감. 멈춘 GPT가 하루를 통째로 막지 않게
 KIND = "brief"
 NO_COORDS = "null"
 
@@ -84,6 +85,8 @@ class MorningBrief:
         if t < PREP_AT_S or t >= CUTOFF_S:
             return
         if self._day != day:
+            if self._task is not None and not self._task.done():
+                self._task.cancel()  # 어제 준비가 아직 돌면 버린다
             self._day, self._attempt_at, self._attempts_done, self._alerted = day, None, 0, False
             self.store.kv_prune("brief:", f"brief:{day}:")
         if not targets:
@@ -110,14 +113,23 @@ class MorningBrief:
         return all(self.store.kv_get(self._key(day, f"wx:{x.board_cd}")) is not None for x in targets)
 
     async def _prepare(self, day: date, targets: list[BriefTarget]) -> None:
+        """뉴스와 역마다의 날씨를 동시에, 부분마다 마감(PREP_TIMEOUT_S)을 두고 준비한다. 한 부분의 실패·지연이 다른 부분을 막지 않는다."""
         try:
-            await self._prep_news(day)
-            for cd in sorted({x.board_cd for x in targets}):
-                await self._prep_weather(day, cd)
-        except Exception:
-            log.exception("아침 브리핑 준비 실패")
+            parts = [self._timed("news", self._prep_news(day))]
+            parts += [self._timed(f"wx:{cd}", self._prep_weather(day, cd)) for cd in sorted({x.board_cd for x in targets})]
+            await asyncio.gather(*parts)
         finally:
-            self._attempts_done += 1
+            if self._day == day:
+                self._attempts_done += 1
+
+    @staticmethod
+    async def _timed(name: str, coro) -> None:
+        try:
+            await asyncio.wait_for(coro, PREP_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            log.warning("아침 브리핑 준비 시간 초과: %s", name)
+        except Exception:
+            log.exception("아침 브리핑 준비 실패: %s", name)
 
     async def _prep_news(self, day: date) -> None:
         if self.store.kv_get(self._key(day, "news")) is not None:
@@ -179,21 +191,23 @@ class MorningBrief:
                 state = "없음" if news is None else "요약" if news.summarized else "헤드라인"
                 await self._dev("brief", f"아침 브리핑: 뉴스 {state}, 날씨 실패 {failed}곳")
         for x in pending:
-            if not self.store.daily_claim(x.chat, d, KIND):
-                continue
             commute = None
             if x.depart_s is not None:
                 commute = CommuteView(x.depart_s if x.depart_s > t else None, pick_commute(news, x.lines))
             body = compose_brief(day, x.station, forecasts.get(x.board_cd), news, commute)
+            if not self.store.daily_claim(x.chat, d, KIND):
+                continue
             try:
                 mid = await self.msgr.send(x.chat, body, OFF_BUTTON, silent=True)
             except SendUnknown:
                 self.store.daily_mark(x.chat, d, KIND, "unknown")
                 log.warning("아침 브리핑 전송 결과 모름", extra={"chat": x.chat})
                 continue
-            except SendFailed as e:
+            except Exception as e:  # SendFailed와 예상 밖 예외: 기록을 지우고 다음 분에 다시. 다른 사람은 계속 보낸다
                 self.store.daily_drop(x.chat, d, KIND)
-                await self._dev("sendfail:brief", f"아침 브리핑 전송 실패: {e}")
+                if not isinstance(e, SendFailed):
+                    log.exception("아침 브리핑 전송 예외", extra={"chat": x.chat})
+                await self._dev("sendfail:brief", f"아침 브리핑 전송 실패: {type(e).__name__}: {e}")
                 continue
             self.store.daily_mark(x.chat, d, KIND, "sent", message_id=mid, body=body)
 

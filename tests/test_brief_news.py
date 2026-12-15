@@ -19,13 +19,25 @@ from commute_mate.brief.news import (
 
 
 def rss(*titles: str) -> str:
-    items = "".join(f"<item><title>{t}</title></item>" for t in titles)
+    def item(t):
+        tail = t.rpartition(" - ")[2] if " - " in t else ""
+        src = f"<source>{tail}</source>" if tail and len(tail) <= 10 else ""  # Google 뉴스 항목처럼 언론사 표시
+        return f"<item><title>{t}</title>{src}</item>"
+
+    items = "".join(item(t) for t in titles)
     return f'<?xml version="1.0" encoding="UTF-8"?><rss><channel><title>피드</title>{items}</channel></rss>'
 
 
 def test_parse_rss_cdata_entities_and_source_suffix():
-    xml = rss("<![CDATA[파업 &amp; 지연 - 연합뉴스]]>", " ", "환율 1,400원 돌파 &amp; 증시 하락")
+    xml = (
+        '<rss><channel><item><title><![CDATA[파업 &amp; 지연 - 연합뉴스]]></title><source url="x">연합뉴스</source></item>'
+        "<item><title> </title></item><item><title>환율 1,400원 돌파 &amp; 증시 하락</title></item></channel></rss>"
+    )
     assert parse_rss(xml) == ["파업 & 지연", "환율 1,400원 돌파 & 증시 하락"]
+
+
+def test_parse_rss_keeps_dash_without_matching_source():
+    assert parse_rss(rss("삼성전자 - 애플 특허 분쟁 재점화")) == ["삼성전자 - 애플 특허 분쟁 재점화"]
 
 
 def test_parse_rss_keeps_dash_inside_long_tail():

@@ -215,7 +215,7 @@ class CommutePlugin:
             )
         if self.llm is not None and getattr(self.engine, "brief", None) is not None:
             self.engine.brief.complete = self._brief_complete
-        if self.llm is not None:
+        if self.llm is not None and self.cfg.invite_code:  # 가입자 대화는 가입(초대 코드)을 열었을 때만
             from commute_mate.member_chat import MemberChat
 
             self.engine.member_chat = MemberChat(self._member_complete, self.engine.store, self.engine.clock,

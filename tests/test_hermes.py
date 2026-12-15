@@ -425,7 +425,7 @@ async def test_member_chat_uses_host_llm_with_member_model():
         return Engine(Store(":memory:"), _m, FakeClock(kst(2026, 12, 9, 7, 50)), FakeTimetables(), FakePositions(),
                       FakeDirectory(), EngineConfig(allowed={USER}))
 
-    cfg = dc_replace(_cfg(), member_chat_model="gpt-5.4-mini", member_chat_daily=5)
+    cfg = dc_replace(_cfg(), invite_code="abc", member_chat_model="gpt-5.4-mini", member_chat_daily=5)
     plugin = CommutePlugin(cfg, engine_factory=make_engine, lock=lambda _p: object())
     plugin.llm = HostLLM()
     assert plugin._ensure_engine()
@@ -436,6 +436,10 @@ async def test_member_chat_uses_host_llm_with_member_model():
 
     bare = CommutePlugin(_cfg(), engine_factory=make_engine, lock=lambda _p: object())
     assert bare._ensure_engine() and bare.engine.member_chat is None
+
+    closed = CommutePlugin(_cfg(), engine_factory=make_engine, lock=lambda _p: object())  # 초대 코드 없음
+    closed.llm = HostLLM()
+    assert closed._ensure_engine() and closed.engine.member_chat is None
 
 
 # ---------------------------------------------------------------- 아침 브리핑 연결

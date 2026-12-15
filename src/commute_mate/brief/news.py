@@ -84,10 +84,15 @@ def _line(text: str) -> str:
     return t if len(t) <= MAX_LINE else t[: MAX_LINE - 1] + "…"
 
 
-def _clean_title(raw: str | None) -> str:
-    t = _SPACES.sub(" ", html.unescape(raw or "")).strip()
+def _norm(raw: str | None) -> str:
+    return _SPACES.sub(" ", html.unescape(raw or "")).strip()
+
+
+def _clean_title(raw: str | None, source: str | None) -> str:
+    """Google 뉴스 제목 끝의 " - 언론사"는 그 항목의 <source>와 같을 때만 뗀다(다른 피드 제목의 " - "는 그대로)."""
+    t = _norm(raw)
     head, sep, tail = t.rpartition(" - ")
-    if sep and head and len(tail) <= 30:  # Google 뉴스 제목 끝의 " - 언론사"
+    if sep and head and source and tail == _norm(source):
         t = head.strip()
     return t
 
@@ -99,7 +104,7 @@ def parse_rss(xml_text: str) -> list[str]:
         raise ValueError(f"RSS 형식이 달라요: {e}") from None
     out = []
     for item in root.iter("item"):
-        t = _clean_title(item.findtext("title"))
+        t = _clean_title(item.findtext("title"), item.findtext("source"))
         if t:
             out.append(t)
     return out

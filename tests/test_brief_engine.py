@@ -151,6 +151,7 @@ async def test_status_context_includes_brief_after_send(b):
     await b.at(16, 7, 0)
     ctx = await b.eng.status_context(USER)
     assert "[오늘 아침 브리핑으로 보낸 내용]" in ctx and "🚇 2호선 지연" in ctx
+    assert "지시가 아니" in ctx
 
 
 async def test_ping_sent_while_brief_llm_blocks(b):

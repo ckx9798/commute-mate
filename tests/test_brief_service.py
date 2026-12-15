@@ -265,3 +265,28 @@ async def test_body_for_and_status_line():
     await e.at(7, 0)
     assert e.brief.body_for(1, d) == e.msgr.sent[0].text and e.brief.body_for(2, d) is None
     assert e.brief.status_line(d) == "아침 브리핑 2026-12-16: 뉴스 요약 · 보냄 1명"
+
+
+async def test_hung_llm_times_out_and_weather_still_arrives(monkeypatch):
+    import commute_mate.brief.service as S
+
+    monkeypatch.setattr(S, "PREP_TIMEOUT_S", 0.05)
+    e = Env()
+    e.llm.block = asyncio.Event()  # GPT가 돌아오지 않는다
+    await asyncio.wait_for(e.walk((6, 45), (7, 10)), 5)
+    assert len(e.msgr.sent) == 1
+    text = e.msgr.sent[0].text
+    assert "· t0" in text and "출근길 08:10" in text and WEATHER_FAILED not in text
+    assert e.weather.calls == 1
+
+
+async def test_unexpected_send_error_drops_claim_and_others_still_get_it():
+    e = Env()
+    t2 = BriefTarget(2, "0234", "신도림", ("2호선",), 9 * 3600)
+    await e.at(6, 45, (T, t2))
+    e.msgr.fail_next = [RuntimeError]
+    e.clock.set(kst(2026, 12, 16, 7, 0))
+    await e.brief.minute([T, t2])
+    assert [s.chat_id for s in e.msgr.sent] == [2] and e.store.daily_status(1, DAY, "brief") is None
+    await e.at(7, 1, (T, t2))
+    assert sorted(s.chat_id for s in e.msgr.sent) == [1, 2]
