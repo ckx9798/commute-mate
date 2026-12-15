@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from commute_mate import messages as M
 from commute_mate.domain.session import State
-from tests.test_engine import USER, env, kst, run_until, session  # noqa: F401  (env는 fixture)
+from tests.test_engine import ROUTE_X, USER, env, kst, run_until, session  # noqa: F401  (env는 fixture)
 
 
 async def riding_2103(env):
@@ -467,3 +467,59 @@ async def test_go_refuses_time_the_departure_guide_would_give_up_on(env):
     r = await eng.change(USER, "go", time="08:25")
     assert r.ok and session(store).state is State.DEPARTING
     assert not any("출발 안내를 마칠게요" in t for t in msgr.texts(USER))
+
+
+# ---- 등록 설정(출근 요일·걷는 시간·환승 시간)도 GPT가 바꾼다. 역·방향·환승역은 /start ----
+
+async def test_weekdays_setting_changes_commute_days(env):
+    eng, store, msgr, clock, pos = env
+    clock.set(kst(2026, 12, 9, 7, 0))  # 수요일
+    r = await eng.change(USER, "weekdays", value="월화목금")
+    assert r.ok and r.text == "✅ 출근 요일을 바꿨어요: 월화수목금 → 월화목금"
+    assert store.get_route(USER)["weekdays"] == [0, 1, 3, 4]
+    assert msgr.texts(USER)[-1] == r.text
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 56))
+    assert pings(msgr) == 0  # 오늘(수)은 이제 출근 요일이 아니다
+    r = await eng.change(USER, "weekdays", value="아무때나")
+    assert r.ok is False and r.text == M.WHICH_DAYS
+    assert store.get_route(USER)["weekdays"] == [0, 1, 3, 4]
+
+
+async def test_walk_time_setting_two_numbers_and_one_number(env):
+    eng, store, msgr, clock, pos = env
+    r = await eng.change(USER, "walk_time", value="12 7")
+    assert r.ok and r.text == "✅ 걸어서 8분 → 12분, 뛰면 5분 → 7분으로 바꿨어요."
+    route = store.get_route(USER)
+    assert (route["walk_s"], route["run_s"]) == (720, 420) and route["distance_m"] == 600
+    r = await eng.change(USER, "walk_time", value="6분")  # 하나만 말하면 뛰는 시간은 같은 비율로
+    assert r.ok and (store.get_route(USER)["walk_s"], store.get_route(USER)["run_s"]) == (360, 210)
+    for bad in ("0", "70", "5 9", "빨리"):
+        r = await eng.change(USER, "walk_time", value=bad)
+        assert r.ok is False and r.text == M.WHICH_WALK, bad
+    assert store.get_route(USER)["walk_s"] == 360
+
+
+async def test_walk_time_applies_to_commute_in_progress(env):
+    # 출근 중에 바꿔도 다음 판단부터 새 시간을 쓴다(열차 정보 캐시가 경로를 들고 있어 비운다)
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    assert "탈 열차: 08:16" in await eng.status_context(USER)
+    assert (await eng.change(USER, "walk_time", value="20 15")).ok
+    await eng.tick()
+    assert "탈 열차: 08:16" not in await eng.status_context(USER)
+
+
+async def test_transfer_time_setting(env):
+    eng, store, msgr, clock, pos = env
+    r = await eng.change(USER, "transfer_time", value="3")
+    assert r.ok is False and r.text == M.NO_TRANSFER
+    store.save_route(USER, {**ROUTE_X, "leg2": {**ROUTE_X["leg2"], "xfer_src": "data"}})
+    r = await eng.change(USER, "transfer_time", value="4분")
+    assert r.ok and r.text == "✅ 환승 시간을 3분 → 4분으로 바꿨어요."
+    leg2 = store.get_route(USER)["leg2"]
+    assert leg2["transfer_s"] == 240 and leg2["xfer_src"] == "user"  # 공개 데이터로 다시 덮지 않게
+    for bad in ("0", "30", "금방"):
+        r = await eng.change(USER, "transfer_time", value=bad)
+        assert r.ok is False and r.text == M.WHICH_TRANSFER, bad

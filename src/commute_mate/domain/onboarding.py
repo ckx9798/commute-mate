@@ -70,6 +70,24 @@ def parse_two_minutes(text: str) -> tuple[int, int] | None:
     return walk, run
 
 
+def parse_walk_run(text: str, old: tuple[int, int]) -> tuple[int, int] | None:
+    """등록 뒤 걷기·뛰기 시간 바꾸기. '12 7'(걷기·뛰기 분) 또는 '12'(걷기만, 뛰기는 old의 비율). 범위는 parse_two_minutes와 같다."""
+    nums = re.findall(r"\d+", text or "")
+    if len(nums) == 2:
+        return parse_two_minutes(text)
+    if len(nums) != 1:
+        return None
+    walk = int(nums[0]) * 60
+    run = min(walk, round(walk * old[1] / old[0])) if old[0] > 0 else walk
+    return (walk, run) if 0 < run <= walk <= 60 * 60 else None
+
+
+def parse_minutes(text: str) -> int | None:
+    """환승 시간: 1~20분."""
+    t = (text or "").strip().removesuffix("분").strip()
+    return int(t) * 60 if t.isdigit() and 1 <= int(t) <= 20 else None
+
+
 def parse_weekdays(text: str) -> list[int] | None:
     days = sorted({DAYS.index(ch) for ch in (text or "") if ch in DAYS})
     return days or None

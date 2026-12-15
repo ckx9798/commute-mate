@@ -25,6 +25,7 @@ from commute_mate.domain.onboarding import (
     home_distance,
     parse_depart_time,
     parse_distance,
+    parse_minutes,
     parse_two_minutes,
     parse_weekdays,
     walk_run_from_distance,
@@ -70,11 +71,6 @@ def _too_far(path: list, stations: list, loop: bool) -> bool:
 
 def _brief(path: list[Station]) -> list[dict]:
     return [{"cd": s.cd, "name": s.name} for s in path]
-
-
-def _parse_minutes(text: str) -> int | None:
-    t = (text or "").strip().removesuffix("분").strip()
-    return int(t) * 60 if t.isdigit() and 1 <= int(t) <= 20 else None
 
 
 class Onboarding:
@@ -301,7 +297,7 @@ class Onboarding:
         return d, self.prompt(d), None
 
     async def _on_transfer_time(self, d: dict, inp: str):
-        sec = int(inp[5:]) * 60 if inp.startswith("xmin:") and inp[5:].isdigit() else _parse_minutes(inp)
+        sec = int(inp[5:]) * 60 if inp.startswith("xmin:") and inp[5:].isdigit() else parse_minutes(inp)
         if not sec:
             return d, Reply("갈아타는 데 걸리는 시간을 분으로 보내 주세요. (예: 3)", self.prompt(d).buttons), None
         d["leg2"]["transfer_s"] = sec

@@ -120,6 +120,8 @@ def test_change_tool_returns_result_json(tmp_path):
     assert seen == [(USER, {"action": "boarded", "train": "08:08"})]
     assert "error" in json.loads(tools.commute_change({"action": "fly"}))  # 모르는 동작은 엔진까지 가지 않는다
     assert len(seen) == 1
+    tools.commute_change({"action": "weekdays", "value": "월화목금", "extra": "x"})
+    assert seen[-1] == (USER, {"action": "weekdays", "value": "월화목금"})  # value는 넘기고 모르는 인자는 버린다
 
 
 def test_change_tool_reports_engine_unavailable(tmp_path):

@@ -323,7 +323,10 @@ class CommutePlugin:
         from commute_mate.clock import hhmm
 
         try:
-            r = self.call(lambda: self.engine.change(chat, args.get("action"), args.get("train"), args.get("time")), timeout=self.change_timeout)
+            r = self.call(
+                lambda: self.engine.change(chat, args.get("action"), args.get("train"), args.get("time"), args.get("value")),
+                timeout=self.change_timeout,
+            )
         except TimeoutError:
             return {"ok": False, "pending": True, "error": "아직 처리 중이에요. 다시 부르지 말고, 봇이 보내는 결과 메시지를 확인하라고 안내하세요."}
         return {

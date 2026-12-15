@@ -316,7 +316,7 @@ class ContextEngine(SpyEngine):
         self.asked.append(chat)
         return "X"
 
-    async def change(self, chat, action, train=None, time=None):
+    async def change(self, chat, action, train=None, time=None, value=None):
         from commute_mate.engine import ChangeResult, TrainChoice
 
         return ChangeResult(False, M.WHICH_TRAIN, (TrainChoice("2102@29310", "2102", 8 * 3600 + 8 * 60, 180, "departed"),))
@@ -338,12 +338,31 @@ def test_change_for_tool_maps_result(loop_thread):
                    "choices": [{"key": "2102@29310", "time": "08:08", "train_no": "2102", "status": "departed", "delay_min": 3}]}
 
 
+class ValueEngine(SpyEngine):
+    def __init__(self):
+        super().__init__()
+        self.asked = []
+
+    async def change(self, chat, action, train=None, time=None, value=None):
+        from commute_mate.engine import ChangeResult
+
+        self.asked.append((action, value))
+        return ChangeResult(True, "✅")
+
+
+def test_change_for_tool_passes_value(loop_thread):
+    eng = ValueEngine()
+    plugin = _plugin_on(loop_thread, eng)
+    assert plugin.change_for_tool(USER, {"action": "walk_time", "value": "12 7"})["ok"] is True
+    assert eng.asked == [("walk_time", "12 7")]
+
+
 class SlowEngine(SpyEngine):
     def __init__(self):
         super().__init__()
         self.done = False
 
-    async def change(self, chat, action, train=None, time=None):
+    async def change(self, chat, action, train=None, time=None, value=None):
         import asyncio
 
         from commute_mate.engine import ChangeResult

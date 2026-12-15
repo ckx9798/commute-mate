@@ -48,22 +48,26 @@ SCHEMAS = {
 
 SCHEMAS["commute_change"] = {
     "description": (
-        "오늘 출근을 시작하거나 고치고, 평소 출발 시각을 바꾼다. 정해진 문장이 아니라 사용자 말의 뜻으로 어느 action인지 판단해 부른다. "
-        "바로 적용되고, 결과는 봇이 따로 보내니(정정은 [되돌리기] 버튼과 함께) 너의 답은 한 줄로 짧게 한다. "
+        "오늘 출근을 시작하거나 고치고, 등록 설정(평소 출발 시각·출근 요일·걷는 시간·환승 시간)을 바꾼다. "
+        "정해진 문장이 아니라 사용자 말의 뜻으로 어느 action인지 판단해 부른다. 지금 값이 필요하면 commute_route로 본다. "
+        "바로 적용되고, 결과는 봇이 따로 보내니(오늘 출근 정정은 [되돌리기] 버튼과 함께) 너의 답은 한 줄로 짧게 한다. "
         "ok가 false이고 choices가 있으면 그 열차들(시각·상태)을 보여 주고 사용자에게 고르게 한 뒤 고른 열차의 key로 다시 부른다. "
-        "경로 자체(승차역·하차역·환승)와 출근 요일은 바꿀 수 없다. 사용자에게 /start로 다시 등록하라고 안내한다."
+        "승차역·하차역·방향·환승역은 바꿀 수 없다. 사용자에게 /start로 다시 등록하라고 안내한다."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "action": {
                 "type": "string", "enum": list(CHANGE_ACTIONS),
-                "description": "go: 집을 나섰음·출근 시작([나가요]와 같다. 출근 알림 전에도 된다) / boarded: 탄 열차 / "
+                "description": "오늘 출근 — go: 집을 나섰음·출근 시작([나가요]와 같다. 출근 알림 전에도 된다) / boarded: 탄 열차 / "
                                "target: 탈 열차([나가요] 뒤, 타기 전) / not_boarded: 아직 안 탔음 / depart_time: 오늘만 출발 시각([나가요] 전) / "
-                               "usual_depart: 평소(매 출근일) 출발 시각, 출근 알림은 그 15분 전 / stop: 오늘 그만 / skip: 오늘 쉼 / undo: 직전 변경 되돌리기",
+                               "stop: 오늘 그만 / skip: 오늘 쉼 / undo: 직전 정정 되돌리기. "
+                               "등록 설정 — usual_depart: 평소 출발 시각(출근 알림은 그 15분 전) / weekdays: 출근 요일 / "
+                               "walk_time: 집에서 승강장까지 걷는(뛰는) 시간 / transfer_time: 환승 시간",
             },
             "train": {"type": "string", "description": "boarded·target의 열차: 승차역 시각 'HH:MM'(예: '08:41'), 'prev'(지금 열차의 앞 열차), 'next'(다음 열차), 또는 choices의 key"},
             "time": {"type": "string", "description": "'HH:MM'. go: 집을 나선 시각(지금이면 생략, 앞으로의 시각이면 오늘 출발 시각이 된다) / depart_time·usual_depart: 출발 시각"},
+            "value": {"type": "string", "description": "weekdays: 바꾼 뒤의 요일 전체를 요일 글자로('월화목금') / walk_time: 걷는 분 또는 '걷는 분 뛰는 분'('12' 또는 '12 7') / transfer_time: 분('3')"},
         },
         "required": ["action"],
     },
@@ -211,7 +215,7 @@ class CommuteTools:
         return self._run(history_info, self._now(), (args or {}).get("days", 7))
 
     def commute_change(self, args: dict | None = None, **_) -> str:
-        args = {k: v for k, v in (args or {}).items() if k in ("action", "train", "time") and v not in (None, "")}
+        args = {k: v for k, v in (args or {}).items() if k in ("action", "train", "time", "value") and v not in (None, "")}
         chat = self.chat_of()
         if chat is None or self.change is None:
             out = NOT_YOURS if chat is None else {"ok": False, "error": "지금은 출근을 고칠 수 없어요"}

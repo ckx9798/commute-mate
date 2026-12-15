@@ -313,6 +313,25 @@ def went(left: int) -> str:
     return f"✅ {hhmm(left)}에 나온 것으로 출근을 시작했어요."
 
 
+WHICH_DAYS = "출근 요일을 '월화목금'처럼 요일 글자로 알려 주세요."
+WHICH_WALK = "집에서 승강장까지 걸어서 몇 분인지(뛰면 몇 분인지도) 숫자로 알려 주세요. 예: '12' 또는 '12 7'"
+WHICH_TRANSFER = "갈아타는 데 걸리는 시간을 1~20분 사이 숫자로 알려 주세요."
+NO_TRANSFER = "환승이 없는 경로예요. 환승역을 바꾸려면 /start로 다시 등록해야 해요."
+
+
+def changed_weekdays(old: str, new: str) -> str:
+    return f"✅ 출근 요일을 바꿨어요: {old} → {new}"
+
+
+def changed_walk(old: tuple[int, int], new: tuple[int, int]) -> str:
+    """old·new = (걷는 초, 뛰는 초)."""
+    return f"✅ 걸어서 {_mins(old[0])}분 → {_mins(new[0])}분, 뛰면 {_mins(old[1])}분 → {_mins(new[1])}분으로 바꿨어요."
+
+
+def changed_transfer(old_s: int, new_s: int) -> str:
+    return f"✅ 환승 시간을 {_mins(old_s)}분 → {_mins(new_s)}분으로 바꿨어요."
+
+
 def changed_usual(dep: int, ping_at: int, today: bool) -> str:
     return f"✅ 평소 출발을 {hhmm(dep)}으로 바꿨어요. 출근 알림은 {hhmm(ping_at)}에 가요. {'오늘부터' if today else '다음 출근부터'} 적용돼요."
 
@@ -331,7 +350,8 @@ CONTEXT_RULES = (
     "이 텔레그램 대화가 곧 출근 메이트 봇이다. 출근·하차 알림은 봇이 직접 보내서 너의 대화 기록에는 없다. "
     "오늘 출근 일은 이 메모와 commute_* 도구로만 판단하고 지어내지 않는다.",
     "집을 나섰거나 출근을 시작하려는 뜻이면 표현과 상관없이 commute_change(action=go)를 부른다(나온 시각을 말했으면 time='HH:MM'). "
-    "평소 출발 시각을 바꾸려는 뜻이면 action=usual_depart. /start는 경로를 처음부터 다시 등록하는 명령이라 출발·시작 요청에 안내하지 않는다.",
+    "평소 출발 시각·출근 요일·걷는 시간·환승 시간을 바꾸려는 뜻이면 action=usual_depart·weekdays·walk_time·transfer_time. "
+    "/start는 경로를 처음부터 다시 등록하는 명령이라 승차역·하차역·방향·환승역을 바꿀 때만 안내한다.",
     "열차나 출발을 바꾸려면 commute_change 도구를 쓰세요. 결과는 봇이 따로 보내니 답은 한 줄로 하세요.",
 )
 

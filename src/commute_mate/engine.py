@@ -27,7 +27,7 @@ from commute_mate import messages as M
 from commute_mate.clock import Clock, hhmm, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import SEVERITY, TOLERANCE_S, Judgment, TrainETA, judge, plan_departure
-from commute_mate.domain.onboarding import MAX_HOME_M, walk_run_from_distance
+from commute_mate.domain.onboarding import DAYS, MAX_HOME_M, parse_minutes, parse_walk_run, parse_weekdays, walk_run_from_distance
 from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, reached_index
 from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
 from commute_mate.domain.stations import LOOP_LINES, Station
@@ -61,7 +61,8 @@ VERSIONED_ACTIONS = ("unboard", "undo", "other", "next", "ack")
 TAP_LOOKBACK_S = 180  # [탔어요]를 누르기 이만큼 전까지 떠난 열차는 탔을 법한 열차로 본다
 TIME_MATCH_S = 120  # "08:41"처럼 시각으로 가리킨 열차를 찾을 때 허용 오차
 USER_TARGET = "user"  # 환승 중 사용자가 정정으로 고른 목표(target_judgment). 엔진이 다시 고르지 않는다
-CHANGE_ACTIONS = ("go", "boarded", "target", "not_boarded", "depart_time", "usual_depart", "stop", "skip", "undo")
+SETTING_ACTIONS = ("usual_depart", "weekdays", "walk_time", "transfer_time")  # 등록 설정. 역·방향·환승역은 /start로만
+CHANGE_ACTIONS = ("go", "boarded", "target", "not_boarded", "depart_time", "stop", "skip", "undo", *SETTING_ACTIONS)
 GO_BACK_MAX_S = 30 * 60  # go: 이보다 전에 나온 시각은 받지 않는다. DEPART_GIVEUP_S보다 작아야 시작하자마자 포기(만료)하지 않는다
 GO_AHEAD_S = 120  # go: 이보다 뒤 시각이면 "그때 나간다"로 보고 오늘 출발 시각을 바꾼다
 _KR = holidays.country_holidays("KR")
@@ -126,6 +127,10 @@ def _parse_hhmm(t: str) -> int | None:
     if not sep or not (h.isdigit() and m.isdigit()) or len(m) != 2 or not (0 <= int(h) < 30 and int(m) < 60):
         return None
     return int(h) * 3600 + int(m) * 60
+
+
+def _days_ko(days: list[int]) -> str:
+    return "".join(DAYS[d] for d in sorted(days))
 
 
 def _minute_gap(x: int, minute: int) -> int:
@@ -787,12 +792,17 @@ class Engine:
         best = min(cands, key=gap, default=None)
         return best if best is not None and min(gap(best)) <= TIME_MATCH_S else None
 
-    async def change(self, chat: int, action: str, train: str | None = None, time: str | None = None) -> ChangeResult:
-        """출발·탄 열차·목표 열차·아직 안 탔음·출발 시각·그만·쉼·되돌리기. 버튼과 Hermes 도구가 부른다. 정정 규칙은 여기 한 곳에 둔다."""
+    async def change(
+        self, chat: int, action: str, train: str | None = None, time: str | None = None, value: str | None = None,
+    ) -> ChangeResult:
+        """출발·탄 열차·목표 열차·아직 안 탔음·출발 시각·그만·쉼·되돌리기와 등록 설정(평소 출발 시각·출근 요일·걷는 시간·환승 시간).
+        버튼과 Hermes 도구가 부른다. 정정 규칙은 여기 한 곳에 둔다."""
         async with self._lock(chat):
-            return await self._change(chat, action, train, time)
+            return await self._change(chat, action, train, time, value)
 
-    async def _change(self, chat: int, action: str, train: str | None = None, time: str | None = None) -> ChangeResult:
+    async def _change(
+        self, chat: int, action: str, train: str | None = None, time: str | None = None, value: str | None = None,
+    ) -> ChangeResult:
         """chat 잠금을 잡은 채로 부른다."""
         if action not in CHANGE_ACTIONS:
             return ChangeResult(False, M.UNKNOWN_ACTION)
@@ -806,6 +816,8 @@ class Engine:
             return await self._change_depart(chat, s, sd, now, time)
         if action == "usual_depart":
             return await self._change_usual(chat, s, sd, now, time)
+        if action in SETTING_ACTIONS:
+            return await self._change_setting(chat, action, (value or "").strip())
         if action == "skip":
             s = s or self.store.get_or_create_session(chat, str(sd))
             s2, ok = apply(s, Ev.SKIP, now)
@@ -923,6 +935,36 @@ class Engine:
         self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}  # 열차 정보 캐시가 경로를 들고 있다
         self.store.log_event(s.id if s else None, "change", {"action": "usual_depart", "from": hhmm(old), "to": hhmm(dep)})
         text = M.changed_usual(dep, dep - self.cfg.ping_lead_s, today)
+        await self._say(chat, text)
+        return ChangeResult(True, text)
+
+    async def _change_setting(self, chat: int, action: str, value: str) -> ChangeResult:
+        """출근 요일·걷기/뛰기 시간·환승 시간을 바꾼다. 입력 규칙은 /start 등록과 같다. 다음 판단부터 바로 쓰고(출근 중이어도),
+        세션 정정이 아니라 [되돌리기]는 없다(다시 바꾸면 된다)."""
+        route = self.store.get_route(chat) or {}
+        if action == "weekdays":
+            days = parse_weekdays(value)
+            if days is None:
+                return ChangeResult(False, M.WHICH_DAYS)
+            new, text = {**route, "weekdays": days}, M.changed_weekdays(_days_ko(route.get("weekdays", [])), _days_ko(days))
+        elif action == "walk_time":
+            old = (route["walk_s"], route["run_s"])
+            walk_run = parse_walk_run(value, old)
+            if walk_run is None:
+                return ChangeResult(False, M.WHICH_WALK)
+            new, text = {**route, "walk_s": walk_run[0], "run_s": walk_run[1]}, M.changed_walk(old, walk_run)
+        else:  # transfer_time
+            leg2 = route.get("leg2")
+            if not leg2:
+                return ChangeResult(False, M.NO_TRANSFER)
+            sec = parse_minutes(value)
+            if sec is None:
+                return ChangeResult(False, M.WHICH_TRANSFER)
+            new = {**route, "leg2": {**leg2, "transfer_s": sec, "xfer_src": "user"}}  # "user": 공개 데이터로 다시 덮지 않는다
+            text = M.changed_transfer(leg2["transfer_s"], sec)
+        self.store.save_route(chat, new)
+        self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}  # 열차 정보 캐시가 경로를 들고 있다
+        self.store.log_event(None, "change", {"chat": chat, "action": action, "value": value})
         await self._say(chat, text)
         return ChangeResult(True, text)
 
