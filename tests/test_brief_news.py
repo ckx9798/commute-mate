@@ -88,11 +88,22 @@ def test_fallback_uses_first_five_headlines():
     assert len(fallback(Titles(("가" * 80,))).world[0]) == 60
 
 
+def test_fallback_prefers_ranked_top_over_interleaved_list():
+    # 섞은 목록에는 연합뉴스 최신(시간순) 지역 소식이 끼므로, GPT가 실패한 날은 Google 주요 뉴스 순위를 쓴다(12/15 시뮬)
+    t = Titles(("g0", "y0", "g1", "y1", "g2", "y2"), ("g0", "g1", "g2", "g3", "g4"))
+    assert fallback(t) == News(("g0", "g1", "g2", "g3", "g4"), False)
+
+
 def test_news_and_titles_json_roundtrip():
     n = News(("a",), True)
     assert News.from_json(n.to_json()) == n
-    t = Titles(("a", "b"))
+    t = Titles(("a", "b"), ("a",))
     assert Titles.from_json(t.to_json()) == t
+
+
+def test_titles_from_old_cache_without_top_falls_back_to_world():
+    t = Titles.from_json({"world": ["a", "b"]})  # 배포 전 버전이 같은 날 남긴 캐시
+    assert t.top == () and fallback(t).world == ("a", "b")
 
 
 def test_only_world_feeds():
@@ -120,7 +131,7 @@ async def test_rss_news_skips_failed_feed_and_dedups():
         "yna.co.kr": httpx.Response(500),
     }, seen)
     t = await RssNews(http=http).titles()
-    assert t == Titles(("A", "B"))
+    assert t == Titles(("A", "B"), ("A", "B"))
     assert len(seen) == 2 and not any("rss/search" in u for u in seen)
 
 
@@ -132,6 +143,24 @@ async def test_rss_news_caps_count():
     world = (await RssNews(http=http).titles()).world
     assert len(world) == 30 and world[:4] == ("g0", "y0", "g1", "y1")  # 두 피드를 번갈아 섞는다
     assert sum(t.startswith("g") for t in world) == 15 and sum(t.startswith("y") for t in world) == 15
+
+
+async def test_rss_news_top_is_google_ranked_first_five():
+    http = transport({
+        "news.google.com": httpx.Response(200, text=rss(*(f"g{i}" for i in range(10)))),
+        "yna.co.kr": httpx.Response(200, text=rss(*(f"y{i}" for i in range(10)))),
+    })
+    t = await RssNews(http=http).titles()
+    assert t.top == ("g0", "g1", "g2", "g3", "g4")
+    assert t.world[:4] == ("g0", "y0", "g1", "y1")  # GPT에는 그대로 섞은 목록
+
+
+async def test_rss_news_top_uses_yonhap_when_google_fails():
+    http = transport({
+        "news.google.com": httpx.ConnectError("down"),
+        "yna.co.kr": httpx.Response(200, text=rss(*(f"y{i}" for i in range(10)))),
+    })
+    assert (await RssNews(http=http).titles()).top == ("y0", "y1", "y2", "y3", "y4")
 
 
 async def test_rss_news_interleave_fills_from_longer_feed():

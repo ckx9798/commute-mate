@@ -1,5 +1,5 @@
-"""아침 브리핑 뉴스(세상 뉴스 5줄). RSS 헤드라인(제목만)을 받아 GPT로 한 번 요약한다. GPT가 없거나 실패하면 헤드라인 앞 5개를 그대로 쓴다.
-노선(출근길) 뉴스는 12/15 사용자 결정으로 뺐다.
+"""아침 브리핑 뉴스(세상 뉴스 5줄). RSS 헤드라인(제목만)을 받아 GPT로 한 번 요약한다. GPT가 없거나 실패하면
+Google 주요 뉴스 앞 5개를 그대로 쓴다(Google이 안 되면 연합뉴스 앞 5개). 노선(출근길) 뉴스는 12/15 사용자 결정으로 뺐다.
 
 GPT에는 헤드라인만 넘긴다(사람 정보 없음). 헤드라인은 바깥 글이라 데이터로만 다루고, 출력은 JSON 형식을 검증한다.
 """
@@ -41,14 +41,15 @@ class NewsUnavailable(Exception):
 
 @dataclass(frozen=True)
 class Titles:
-    world: tuple[str, ...]
+    world: tuple[str, ...]  # GPT에 넘길 목록: 피드를 번갈아 섞은 것
+    top: tuple[str, ...] = ()  # GPT가 실패한 날 쓸 순위 목록: 앞 피드(Google 주요 뉴스) 순서 그대로
 
     def to_json(self) -> dict:
-        return {"world": list(self.world)}
+        return {"world": list(self.world), "top": list(self.top)}
 
     @classmethod
     def from_json(cls, d: dict) -> "Titles":
-        return cls(tuple(d["world"]))
+        return cls(tuple(d["world"]), tuple(d.get("top", ())))
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,9 @@ class RssNews:
         world = [f[i] for i in range(max(map(len, feeds), default=0)) for f in feeds if i < len(f)]
         if not world:
             raise NewsUnavailable("뉴스 RSS를 하나도 받지 못했어요")
-        return Titles(_dedup(world, WORLD_MAX))
+        # 섞은 목록 앞 5개에는 연합뉴스 최신(시간순) 지역 소식이 끼므로 대체용은 순위가 있는 앞 피드에서 받는다(12/15 시뮬)
+        top = next(f for f in feeds if f)
+        return Titles(_dedup(world, WORLD_MAX), _dedup(top, WORLD_N))
 
 
 def parse_summary(text: str) -> News | None:
@@ -165,4 +168,4 @@ async def summarize(complete: Callable[[list[dict]], Awaitable[str]], titles: Ti
 
 
 def fallback(titles: Titles) -> News:
-    return News(tuple(_line(t) for t in titles.world[:WORLD_N]), False)
+    return News(tuple(_line(t) for t in (titles.top or titles.world)[:WORLD_N]), False)
