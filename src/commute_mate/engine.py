@@ -563,11 +563,14 @@ class Engine:
         # 3) 출발 목록: 처음 한 번 보내고, 목록이 바뀔 때만 고쳐 쓴다(고쳐 쓰기는 알림이 울리지 않는다)
         text, buttons = self._depart_view(s, ctx, held, now)
         if s.countdown_msg_id is None:
+            # 보냈을 때만 번호를 올린다. 확실한 실패는 발송 기록이 지워져 같은 번호로 다시 보내고,
+            # 결과 불명은 실제로 갔을 수 있어 다시 보내지 않는다(목록이 두 개가 되지 않게). 열차 알림은 계속 간다
             seq = s.judge_seq + 1
             mid = await self._send(s, "judge", seq, text, buttons)
-            s = replace(s, judge_seq=seq, countdown_msg_id=mid)
-            self.store.save_session(s)
-            ctx.last_text = text
+            if mid is not None:
+                s = replace(s, judge_seq=seq, countdown_msg_id=mid)
+                self.store.save_session(s)
+                ctx.last_text = text
         elif text != ctx.last_text:
             await self._edit(s, text, buttons)
             ctx.last_text = text
@@ -1347,7 +1350,7 @@ class Engine:
         if action == "repick":
             if s.state is not State.DEPARTING:
                 return M.STALE
-            self.store.save_session(replace(s, target_key=None, target_judgment=None))
+            self.store.save_session(replace(s, target_key=None, target_judgment=None, undo=None))  # 고르기 전 되돌리기는 무효
             await self._tick_session(self.store.get_session_by_id(s.id), sd, now)  # type: ignore[arg-type]
             return None
         fix = {"skip": ("skip", None), "cancel": ("stop", None), "undo": ("undo", None), "unboard": ("not_boarded", None)}.get(action)
@@ -1410,6 +1413,7 @@ class Engine:
             (self._board_exp(ctx, target, now), target.train_no) if target else None,
             (self._board_exp(ctx, train, now), train.train_no) if train else None,
             ctx.names[ctx.path[-1]], eta, self._choices(ctx, now),
+            picked=(s.target_judgment == USER_TARGET) if target else None,
         )
 
     def _idle_line(self, route: dict, s: Session | None, sd: date) -> str:

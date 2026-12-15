@@ -383,13 +383,15 @@ def context_no_route(now: int) -> str:
 
 def status_context(
     now: int, state_ko: str, target: tuple[int, str] | None, boarded: tuple[int, str] | None, alight: str, eta: int | None, choices: list,
+    picked: bool | None = None,
 ) -> str:
-    """출근 중일 때 Hermes pre_llm_call로 사용자 메시지 뒤에 붙는 메모. target·boarded = (승차 시각, 열차 번호)."""
+    """picked: 탈 열차를 사용자가 골랐는지(True) 자동으로 정했는지(False). 출근 중일 때 Hermes pre_llm_call로 사용자 메시지 뒤에 붙는 메모. target·boarded = (승차 시각, 열차 번호)."""
     lines = []
     if boarded is not None:
         lines.append(f"탄 열차: {hhmm(boarded[0])} ({boarded[1]}호)" + (f" → {alight} {hhmm(eta)} 도착 예정" if eta is not None else ""))
     elif target is not None:
-        lines.append(f"탈 열차: {hhmm(target[0])} ({target[1]}호)")
+        how = "" if picked is None else (" · 사용자가 고른 열차" if picked else " · 안 골라서 자동으로 정한 열차")
+        lines.append(f"탈 열차: {hhmm(target[0])} ({target[1]}호){how}")
     if choices:
         near = [f"{hhmm(c.board_at)} {_CHOICE_KO.get(c.status, c.status)}" + (f"(+{round(c.delay / 60)}분)" if c.delay >= 60 else "") for c in choices]
         lines.append("주변 열차: " + " · ".join(near))

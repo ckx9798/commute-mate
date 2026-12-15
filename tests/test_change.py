@@ -541,3 +541,14 @@ async def test_walk_time_change_keeps_user_picked_train(env):
     assert (await eng.change(USER, "walk_time", value="20 15")).ok
     await eng.tick()
     assert session(store).target_key.startswith("2103@")
+
+
+async def test_status_context_tells_auto_from_picked_train(env):
+    # 리뷰: 자동 열차를 '탈 열차'로만 보여 주면 GPT가 사용자가 고른 열차로 착각한다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    assert "탈 열차: 08:16 (2104호) · 안 골라서 자동으로 정한 열차" in await eng.status_context(USER)
+    await eng.change(USER, "target", "08:12")
+    assert "탈 열차: 08:12 (2103호) · 사용자가 고른 열차" in await eng.status_context(USER)

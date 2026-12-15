@@ -1073,3 +1073,27 @@ async def test_tap_right_after_go_picks_train_at_platform(env):
     await eng.on_text(USER, "탔어요")
     s = session(store)
     assert s.state is State.RIDING and s.train_key.startswith("2102@")
+
+
+async def test_list_send_failure_is_retried(env):
+    from commute_mate.messenger.base import SendFailed
+    eng, store, msgr, clock, pos = env
+    # 실시간 조회는 정상(실패하면 개발자 알림이 먼저 나가 주입한 실패를 가져간다)
+    clock.set(kst(2026, 12, 9, 8, 5))
+    msgr.fail_next = [SendFailed]
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 5, 30))
+    assert len(listings(msgr)) == 1
+
+
+async def test_list_send_unknown_is_not_duplicated(env):
+    # 리뷰: 결과 불명이면 실제로 갔을 수 있어 다시 보내면 목록이 두 개가 된다. 열차 알림은 계속 간다
+    from commute_mate.messenger.base import SendUnknown
+    eng, store, msgr, clock, pos = env
+    # 실시간 조회는 정상(실패하면 개발자 알림이 먼저 나가 주입한 실패를 가져간다)
+    clock.set(kst(2026, 12, 9, 8, 5))
+    msgr.fail_next = [SendUnknown]
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 13, 30))
+    assert len(listings(msgr)) == 0
+    assert any(t.startswith("⏱ 08:16") for t in msgr.texts(USER))
