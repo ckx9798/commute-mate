@@ -91,3 +91,62 @@ def test_kv_delete():
     st.kv_del("a")
     st.kv_del("없는 키")
     assert st.kv_get("a") is None
+
+
+# ---------------------------------------------------------------- 아침 브리핑: 하루 단위 발송 기록, 첫 등록일, 끄기
+def test_daily_claim_once():
+    s = Store(":memory:")
+    assert s.daily_claim(1, "2026-12-16", "brief") and not s.daily_claim(1, "2026-12-16", "brief")
+    s.daily_mark(1, "2026-12-16", "brief", "sent", message_id=7, body="B")
+    assert s.daily_status(1, "2026-12-16", "brief") == "sent" and s.daily_body(1, "2026-12-16", "brief") == "B"
+    assert s.daily_count("2026-12-16", "brief", "sent") == 1
+    s.daily_drop(1, "2026-12-16", "brief")
+    assert s.daily_status(1, "2026-12-16", "brief") is None
+
+
+def test_daily_body_only_when_sent():
+    s = Store(":memory:")
+    s.daily_claim(1, "2026-12-16", "brief")
+    s.daily_mark(1, "2026-12-16", "brief", "unknown")
+    assert s.daily_body(1, "2026-12-16", "brief") is None
+
+
+def test_recover_orphans_marks_daily_claimed_unknown():
+    s = Store(":memory:")
+    s.daily_claim(1, "2026-12-16", "brief")
+    assert s.recover_orphans() == 1 and s.daily_status(1, "2026-12-16", "brief") == "unknown"
+
+
+def test_registered_set_once_and_brief_off():
+    from datetime import date
+
+    s = Store(":memory:")
+    s.set_registered(1, date(2026, 12, 15))
+    s.set_registered(1, date(2026, 12, 20))
+    assert s.registered_on(1) == date(2026, 12, 15) and s.registered_on(2) is None
+    s.set_brief_off(1, True)
+    assert s.brief_off(1)
+    s.set_brief_off(1, False)
+    assert not s.brief_off(1)
+
+
+def test_kv_prune_keeps_today():
+    s = Store(":memory:")
+    s.kv_set("brief:2026-12-15:news", "a")
+    s.kv_set("brief:2026-12-16:news", "b")
+    s.kv_set("home_loc:1", "c")
+    assert s.kv_prune("brief:", "brief:2026-12-16:") == 1
+    assert s.kv_get("brief:2026-12-16:news") == "b" and s.kv_get("home_loc:1") == "c"
+
+
+def test_delete_user_clears_brief_state():
+    from datetime import date
+
+    s = Store(":memory:")
+    s.set_registered(1, date(2026, 12, 15))
+    s.set_brief_off(1, True)
+    s.daily_claim(1, "2026-12-16", "brief")
+    s.set_registered(2, date(2026, 12, 15))
+    s.delete_user(1)
+    assert s.registered_on(1) is None and not s.brief_off(1) and s.daily_status(1, "2026-12-16", "brief") is None
+    assert s.registered_on(2) == date(2026, 12, 15)

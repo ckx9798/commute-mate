@@ -1,6 +1,6 @@
 """SQLite 저장소. 연결 하나, 짧은 트랜잭션, await 없음(이벤트 루프 안에서 바로 호출).
 
-시각 열은 UTC ISO. 출근일 키(date)만 KST 운행일 문자열.
+시각 열은 UTC ISO. 출근일 키(date)만 KST 운행일 문자열(daily_outbox의 date는 KST 달력 날짜).
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from commute_mate.domain.session import Session, State
 
@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS events (ts TEXT, session_id INTEGER, type TEXT, paylo
 CREATE TABLE IF NOT EXISTS api_calls (ts TEXT, date TEXT, api TEXT, ok INTEGER, error TEXT);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS members (chat_id INTEGER PRIMARY KEY, joined_at TEXT);
+CREATE TABLE IF NOT EXISTS daily_outbox (
+  chat_id INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+  message_id INTEGER, body TEXT, claimed_at TEXT, sent_at TEXT, UNIQUE(chat_id, date, kind));
 CREATE INDEX IF NOT EXISTS api_calls_date ON api_calls(date);
 """
 
@@ -94,7 +97,9 @@ class Store:
             self.db.execute("DELETE FROM sessions WHERE chat_id=?", (chat_id,))
             for table in ("members", "routes", "onboarding"):
                 self.db.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))
-            self.db.execute("DELETE FROM kv WHERE k=?", (f"home_loc:{chat_id}",))
+            self.db.execute("DELETE FROM daily_outbox WHERE chat_id=?", (chat_id,))
+            for key in ("home_loc", "registered", "brief_off"):
+                self.db.execute("DELETE FROM kv WHERE k=?", (f"{key}:{chat_id}",))
             self.db.execute("COMMIT")
         except Exception:
             self.db.execute("ROLLBACK")
@@ -215,7 +220,8 @@ class Store:
         return cur.rowcount == 1
 
     def recover_orphans(self) -> int:
-        return self.db.execute("UPDATE outbox SET status='unknown' WHERE status='claimed' AND sent_at IS NULL").rowcount
+        n = self.db.execute("UPDATE outbox SET status='unknown' WHERE status='claimed' AND sent_at IS NULL").rowcount
+        return n + self.db.execute("UPDATE daily_outbox SET status='unknown' WHERE status='claimed' AND sent_at IS NULL").rowcount
 
     def message_id(self, sid: int, version: int, kind: str, seq: int) -> int | None:
         r = self.db.execute("SELECT message_id FROM outbox WHERE session_id=? AND version=? AND kind=? AND seq=?", (sid, version, kind, seq)).fetchone()
@@ -257,3 +263,61 @@ class Store:
 
     def kv_del(self, k: str) -> None:
         self.db.execute("DELETE FROM kv WHERE k=?", (k,))
+
+    def kv_prune(self, prefix: str, keep_prefix: str) -> int:
+        """prefix로 시작하고 keep_prefix로 시작하지 않는 키를 지운다(지난 날짜의 브리핑 준비 데이터)."""
+        keys = [k for (k,) in self.db.execute("SELECT k FROM kv") if k.startswith(prefix) and not k.startswith(keep_prefix)]
+        for k in keys:
+            self.db.execute("DELETE FROM kv WHERE k=?", (k,))
+        return len(keys)
+
+    # ---- 하루 단위 발송(아침 브리핑): outbox와 같은 규칙을 사람·날짜 단위로 ----
+    def daily_claim(self, chat: int, day: str, kind: str) -> bool:
+        cur = self.db.execute(
+            "INSERT OR IGNORE INTO daily_outbox (chat_id, date, kind, status, claimed_at) VALUES (?,?,?,'claimed',?)",
+            (chat, day, kind, _utc()),
+        )
+        return cur.rowcount == 1
+
+    def daily_mark(self, chat: int, day: str, kind: str, status: str, message_id: int | None = None, body: str | None = None) -> None:
+        sent_at = _utc() if status == "sent" else None
+        self.db.execute(
+            "UPDATE daily_outbox SET status=?, message_id=?, body=?, sent_at=? WHERE chat_id=? AND date=? AND kind=?",
+            (status, message_id, body, sent_at, chat, day, kind),
+        )
+
+    def daily_drop(self, chat: int, day: str, kind: str) -> None:
+        self.db.execute("DELETE FROM daily_outbox WHERE chat_id=? AND date=? AND kind=?", (chat, day, kind))
+
+    def daily_status(self, chat: int, day: str, kind: str) -> str | None:
+        r = self.db.execute("SELECT status FROM daily_outbox WHERE chat_id=? AND date=? AND kind=?", (chat, day, kind)).fetchone()
+        return r[0] if r else None
+
+    def daily_body(self, chat: int, day: str, kind: str) -> str | None:
+        r = self.db.execute(
+            "SELECT body FROM daily_outbox WHERE chat_id=? AND date=? AND kind=? AND status='sent'", (chat, day, kind),
+        ).fetchone()
+        return r[0] if r else None
+
+    def daily_count(self, day: str, kind: str, status: str) -> int:
+        return self.db.execute(
+            "SELECT COUNT(*) FROM daily_outbox WHERE date=? AND kind=? AND status=?", (day, kind, status),
+        ).fetchone()[0]
+
+    # ---- 첫 등록일, 브리핑 끄기 (kv) ----
+    def set_registered(self, chat: int, day: date) -> None:
+        """등록이 경로를 처음 저장한 날(KST). 이미 있으면 그대로 둔다."""
+        self.db.execute("INSERT OR IGNORE INTO kv VALUES (?,?)", (f"registered:{chat}", day.isoformat()))
+
+    def registered_on(self, chat: int) -> date | None:
+        v = self.kv_get(f"registered:{chat}")
+        return date.fromisoformat(v) if v else None
+
+    def set_brief_off(self, chat: int, off: bool) -> None:
+        if off:
+            self.kv_set(f"brief_off:{chat}", "1")
+        else:
+            self.kv_del(f"brief_off:{chat}")
+
+    def brief_off(self, chat: int) -> bool:
+        return self.kv_get(f"brief_off:{chat}") is not None
