@@ -129,7 +129,18 @@ async def test_rss_news_caps_count():
         "news.google.com": httpx.Response(200, text=rss(*(f"g{i}" for i in range(25)))),
         "yna.co.kr": httpx.Response(200, text=rss(*(f"y{i}" for i in range(25)))),
     })
-    assert len((await RssNews(http=http).titles()).world) == 30
+    world = (await RssNews(http=http).titles()).world
+    assert len(world) == 30 and world[:4] == ("g0", "y0", "g1", "y1")  # 두 피드를 번갈아 섞는다
+    assert sum(t.startswith("g") for t in world) == 15 and sum(t.startswith("y") for t in world) == 15
+
+
+async def test_rss_news_interleave_fills_from_longer_feed():
+    http = transport({
+        "news.google.com": httpx.Response(200, text=rss("g0", "g1")),
+        "yna.co.kr": httpx.Response(200, text=rss(*(f"y{i}" for i in range(40)))),
+    })
+    world = (await RssNews(http=http).titles()).world
+    assert world[:5] == ("g0", "y0", "g1", "y1", "y2") and len(world) == 30
 
 
 async def test_rss_news_all_failed_raises():

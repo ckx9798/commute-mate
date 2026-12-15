@@ -124,8 +124,9 @@ class RssNews:
             return None
 
     async def titles(self) -> Titles:
-        feeds = await asyncio.gather(*(self._feed(u) for u in WORLD_FEEDS))
-        world = [t for feed in feeds if feed for t in feed]
+        feeds = [f or [] for f in await asyncio.gather(*(self._feed(u) for u in WORLD_FEEDS))]
+        # 피드를 번갈아 섞는다: 한 피드(Google 34개)가 상한을 다 채워 다른 피드(연합뉴스)가 빠지지 않게(12/15 실제 조회)
+        world = [f[i] for i in range(max(map(len, feeds), default=0)) for f in feeds if i < len(f)]
         if not world:
             raise NewsUnavailable("뉴스 RSS를 하나도 받지 못했어요")
         return Titles(_dedup(world, WORLD_MAX))
