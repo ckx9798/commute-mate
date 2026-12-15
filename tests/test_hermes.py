@@ -436,3 +436,70 @@ async def test_member_chat_uses_host_llm_with_member_model():
 
     bare = CommutePlugin(_cfg(), engine_factory=make_engine, lock=lambda _p: object())
     assert bare._ensure_engine() and bare.engine.member_chat is None
+
+
+# ---------------------------------------------------------------- 아침 브리핑 연결
+async def test_brief_uses_host_llm_without_model_override():
+    from dataclasses import replace as dc_replace
+    from types import SimpleNamespace
+
+    from commute_mate.brief.service import MorningBrief
+    from commute_mate.clock import FakeClock
+    from commute_mate.engine import EngineConfig
+    from commute_mate.store import Store
+    from tests.test_brief_service import FakeNews, FakeWeather, coords
+    from tests.test_engine import FakeDirectory, FakePositions, FakeTimetables, kst
+
+    calls = []
+
+    class HostLLM:
+        async def acomplete(self, messages, **kw):
+            calls.append(kw)
+            return SimpleNamespace(text=" 요약 ")
+
+    def make_engine(m):
+        store, clock = Store(":memory:"), FakeClock(kst(2026, 12, 16, 6, 45))
+        eng = Engine(store, m, clock, FakeTimetables(), FakePositions(), FakeDirectory(), EngineConfig(allowed={USER}))
+        eng.brief = MorningBrief(store, m, clock, coords, FakeWeather(), FakeNews())
+        return eng
+
+    plugin = CommutePlugin(dc_replace(_cfg(), member_chat_model="gpt-mini"), engine_factory=make_engine, lock=lambda _p: object())
+    plugin.llm = HostLLM()
+    assert plugin._ensure_engine()
+    assert await plugin.engine.brief.complete([{"role": "user", "content": "x"}]) == "요약"
+    assert calls[0]["purpose"] == "commute-mate morning brief" and "model" not in calls[0] and calls[0]["max_tokens"] > 0
+
+    bare = CommutePlugin(_cfg(), engine_factory=make_engine, lock=lambda _p: object())
+    assert bare._ensure_engine() and bare.engine.brief.complete is None
+
+
+def test_register_takes_llm_without_invite_code(monkeypatch):
+    import commute_mate.hermes as H
+
+    class Ctx:
+        llm = object()
+
+        def register_platform_handler(self, *a, **k):
+            pass
+
+        def register_tool(self, **k):
+            pass
+
+        def register_hook(self, *a, **k):
+            pass
+
+    monkeypatch.setattr(H, "_PLUGIN", None)
+    monkeypatch.setattr(PluginConfig, "load", classmethod(lambda cls, *a: _cfg()))
+    ctx = Ctx()
+    H.register(ctx)
+    assert H._PLUGIN.cfg.invite_code is None and H._PLUGIN.llm is ctx.llm
+
+
+def test_build_engine_attaches_brief(tmp_path):
+    from commute_mate.assemble import build_engine
+    from commute_mate.brief.service import MorningBrief
+    from commute_mate.messenger.fake import FakeMessenger
+
+    eng = build_engine(db_path=str(tmp_path / "c.db"), general_key="k", realtime_key=None, messenger=FakeMessenger(),
+                       allowed={USER}, dev_chat_id=None)
+    assert isinstance(eng.brief, MorningBrief) and eng.brief.complete is None and eng.brief.dev is not None

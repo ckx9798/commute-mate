@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from commute_mate.brief.news import RssNews
+from commute_mate.brief.service import MorningBrief
+from commute_mate.brief.weather import OpenMeteo
 from commute_mate.clock import Clock, SystemClock
 from commute_mate.engine import Engine, EngineConfig
 from commute_mate.messenger.base import Messenger
@@ -26,7 +29,7 @@ def build_engine(
     client = SeoulClient(general_key, realtime_key)
     timetables = CachedTimetables(store, client)
     directory = StationDirectory(client, timetables, store)
-    return Engine(
+    engine = Engine(
         store,
         messenger,
         clock or SystemClock(),
@@ -35,3 +38,6 @@ def build_engine(
         directory,
         EngineConfig(allowed=allowed, dev_chat_id=dev_chat_id, invite_code=invite_code, max_members=max_members),
     )
+    # 아침 브리핑(매일 07:00). 뉴스 요약 GPT(complete)는 Hermes 플러그인이 붙인다. 없으면 헤드라인 그대로
+    engine.brief = MorningBrief(store, messenger, engine.clock, directory.coords, OpenMeteo(), RssNews(), dev=engine._dev)
+    return engine

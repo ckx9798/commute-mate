@@ -7,6 +7,7 @@
 - 그 밖의 문장은 Hermes(LLM)로 간다. 허용 목록 밖 사람의 문장은 엔진이 잡지 않으므로 Hermes 사용자 확인이 막는다.
 - Hermes의 /status와 겹치지 않게 엔진의 개발자 상태 명령은 /cmstatus로 받는다.
 - 15초 tick, 60초 minute_check, 시작 시 recover를 게이트웨이 이벤트 루프 위의 태스크로 돌린다.
+- 아침 브리핑(매일 07:00, brief/)의 뉴스 요약은 ctx.llm(Hermes 현재 모델)으로 하루 한 번 한다(_brief_complete).
 - LLM 도구 4개를 "commute" 도구 묶음으로 등록한다. 조회 3개(commute_route, commute_today, commute_history)와
   정정 1개(commute_change). 도구는 부른 사람 자신의 출근만 다룬다(caller_chat).
 - 도구와 pre_llm_call 훅은 게이트웨이의 다른 스레드에서 불린다. 엔진은 게이트웨이 루프 위에 있으므로
@@ -212,6 +213,8 @@ class CommutePlugin:
                 invite_code=self.cfg.invite_code,
                 max_members=self.cfg.max_members,
             )
+        if self.llm is not None and getattr(self.engine, "brief", None) is not None:
+            self.engine.brief.complete = self._brief_complete
         if self.llm is not None:
             from commute_mate.member_chat import MemberChat
 
@@ -220,6 +223,11 @@ class CommutePlugin:
             log.info("가입자 대화 켜짐: 모델 %s, 하루 %d회", self.cfg.member_chat_model or "(Hermes 현재 모델)",
                      self.cfg.member_chat_daily)
         return True
+
+    async def _brief_complete(self, messages: list[dict]) -> str:
+        """아침 브리핑 뉴스 요약(하루 한 번). Hermes 현재 모델을 쓴다(가입자 대화 모델 설정과 무관)."""
+        r = await self.llm.acomplete(messages, max_tokens=1500, timeout=60, purpose="commute-mate morning brief")
+        return (r.text or "").strip()
 
     async def _member_complete(self, messages: list[dict]) -> str:
         kw = {"model": self.cfg.member_chat_model} if self.cfg.member_chat_model else {}
@@ -411,11 +419,10 @@ def register(ctx) -> None:
         log.error("출근 메이트를 켜지 않아요: %s", ", ".join(problems))
         return
     _PLUGIN = CommutePlugin(cfg)
-    if cfg.invite_code:
-        try:
-            _PLUGIN.llm = ctx.llm  # 가입자 대화용. 없는 Hermes 버전이면 대화 없이 도움말로 답한다
-        except Exception:
-            log.warning("ctx.llm을 쓸 수 없어 가입자 대화를 끕니다", exc_info=True)
+    try:
+        _PLUGIN.llm = ctx.llm  # 아침 브리핑 뉴스 요약 + 가입자 대화(가입자는 초대 코드가 있어야 생긴다)
+    except Exception:
+        log.warning("ctx.llm을 쓸 수 없어 브리핑은 헤드라인 그대로, 가입자 대화는 도움말로 답합니다", exc_info=True)
     ctx.register_platform_handler("telegram", _PLUGIN.factory)
     register_tools(ctx, cfg, _PLUGIN)
     ctx.register_hook("pre_llm_call", _PLUGIN.pre_llm_call)
