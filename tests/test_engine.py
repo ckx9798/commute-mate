@@ -1061,3 +1061,15 @@ async def test_unboard_sends_fresh_list(env):
     await eng.change(USER, "not_boarded")
     await eng.tick()
     assert len(listings(msgr)) == 2 and session(store).state is State.DEPARTING
+
+
+async def test_tap_right_after_go_picks_train_at_platform(env):
+    # 12/15: 역 근처에서 [나가요]를 누르고 곧 온 열차를 탔다. '나간 시각 + 뛰는 시간' 전 열차도 탄 열차로 잡아야 한다
+    eng, store, msgr, clock, pos = env
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 6, 30))
+    await eng.on_text(USER, "나가요")
+    clock.set(kst(2026, 12, 9, 8, 8, 20))
+    await eng.on_text(USER, "탔어요")
+    s = session(store)
+    assert s.state is State.RIDING and s.train_key.startswith("2102@")

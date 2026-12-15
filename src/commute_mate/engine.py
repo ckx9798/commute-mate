@@ -752,9 +752,9 @@ class Engine:
         if ctx is None:
             await self.msgr.send(s.chat_id, "열차 정보를 아직 못 받았어요. 잠시 뒤 다시 눌러 주세요.")
             return None
-        floor = self._floor(ctx, s, now)
+        # 12/15: 어디서 [나가요]를 눌렀는지 모르므로 '나간 시각 + 뛰는 시간' 전 열차도 후보다(역 근처에서 누르고 바로 탈 수 있다)
         board_cd = ctx.path[0]
-        reachable = [c for c in ctx.cands if self._reach(ctx, c, floor, now)]
+        reachable = list(ctx.cands)
         pick = None
         # 1) 승차역에 도착 상태로 관측된 열차
         for c in reachable:
@@ -773,9 +773,12 @@ class Engine:
             and (not self._departed(ctx, held, now) or now - self._dep_exp(ctx, held, now) <= 180)
         ):
             pick = held
-        # 4) 가장 최근에 떠난 열차, 5) 다음에 올 열차
+        # 4) 3분 안에 떠난 열차 중 가장 최근, 5) 다음에 올 열차
         if pick is None:
-            gone = [c for c in reachable if self._dep_exp(ctx, c, now) <= now and self._departed(ctx, c, now)]
+            gone = [
+                c for c in reachable
+                if self._dep_exp(ctx, c, now) <= now and self._departed(ctx, c, now) and now - self._dep_exp(ctx, c, now) <= TAP_LOOKBACK_S
+            ]
             pick = max(gone, key=lambda c: c.board_dep) if gone else None
         if pick is None:
             pick = next((c for c in reachable if self._board_exp(ctx, c, now) >= now - 120), None)
