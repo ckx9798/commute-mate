@@ -15,6 +15,7 @@ class Sent:
     message_id: int
     edits: list[str] = field(default_factory=list)
     keyboard: str | None = None  # "location": 위치 버튼을 띄움, "remove": 치움
+    silent: bool = False  # 알림 소리 없이 보냄
 
 
 class FakeMessenger:
@@ -23,14 +24,14 @@ class FakeMessenger:
         self.fail_next: list[type[Exception]] = []
         self._id = 100
 
-    async def send(self, chat_id: int, text: str, buttons: Buttons | None = None) -> int | None:
+    async def send(self, chat_id: int, text: str, buttons: Buttons | None = None, silent: bool = False) -> int | None:
         if self.fail_next:
             exc = self.fail_next.pop(0)
             if exc is SendUnknown:
                 self._id += 1  # 실제로는 전달됐을 수도 있음
             raise exc("fake")
         self._id += 1
-        self.sent.append(Sent(chat_id, text, buttons, self._id))
+        self.sent.append(Sent(chat_id, text, buttons, self._id, silent=silent))
         return self._id
 
     async def ask_location(self, chat_id: int, text: str, button: str, cancel: str) -> int | None:

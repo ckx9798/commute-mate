@@ -73,3 +73,21 @@ async def test_keyboard_messages_map_errors_like_send():
         await TelegramMessenger(FakeBot([TimedOut()])).ask_location(1, "x", "a", "b")
     with pytest.raises(SendFailed):
         await TelegramMessenger(FakeBot([Forbidden("blocked")])).close_keyboard(1, "x")
+
+
+async def test_send_silent_sets_disable_notification():
+    bot = FakeBot([])
+    m = TelegramMessenger(bot)
+    await m.send(1, "x", silent=True)
+    await m.send(1, "y")
+    assert bot.kw[0]["disable_notification"] is True
+    assert bot.kw[1].get("disable_notification", False) is False
+
+
+async def test_fake_messenger_records_silent():
+    from commute_mate.messenger.fake import FakeMessenger
+
+    f = FakeMessenger()
+    await f.send(1, "x", silent=True)
+    await f.send(1, "y")
+    assert f.sent[0].silent is True and f.sent[1].silent is False

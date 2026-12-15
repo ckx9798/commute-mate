@@ -16,7 +16,9 @@ class SendFailed(Exception):
 
 
 class Messenger(Protocol):
-    async def send(self, chat_id: int, text: str, buttons: Buttons | None = None) -> int | None: ...
+    async def send(self, chat_id: int, text: str, buttons: Buttons | None = None, silent: bool = False) -> int | None:
+        """silent: 알림 소리 없이 보낸다(아침 브리핑)."""
+        ...
 
     async def edit(self, chat_id: int, message_id: int, text: str, buttons: Buttons | None = None) -> None: ...
 
