@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import threading
@@ -51,6 +52,20 @@ REPO_ROOT = Path(__file__).resolve().parents[2]  # src/commute_mate/hermes.py �
 
 def hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+
+
+def llm_scope():
+    """ctx.llm 호출을 이 프로필(HERMES_HOME)의 범위 안에서 하게 한다.
+
+    멀티플렉스 게이트웨이(config multiplex_profiles: true)는 프로필 범위가 없는 곳에서 자격 증명을 읽으면
+    UnscopedSecretError로 막는다. 엔진의 백그라운드 작업(가입자 대화, 아침 브리핑 준비)에는 범위가 없어서
+    12/15 09:23 가입자 대화가 이렇게 실패했다. Hermes가 권하는 bind_profile_scope로 호출마다 범위를 건다
+    (같은 프로필 안에서 다시 걸면 기존 범위를 그대로 쓴다). Hermes 밖(테스트, 단독 실행)에서는 아무것도 하지 않는다."""
+    try:
+        from agent.runtime_scope import bind_profile_scope
+    except Exception:
+        return contextlib.nullcontext()
+    return bind_profile_scope(hermes_home())
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -180,7 +195,8 @@ class CommutePlugin:
         self._tasks: list[asyncio.Task] = []
         self.disabled: str | None = None
         self.change_timeout = 20.0
-        self.llm = None  # Hermes ctx.llm(도구 없는 호스트 모델 호출). 있으면 가입자 대화를 켠다
+        self.llm = None  # Hermes ctx.llm(도구 없는 호스트 모델 호출). 아침 브리핑 요약, 초대 코드가 있으면 가입자 대화
+        self.llm_scope = llm_scope  # ctx.llm을 부를 때 거는 프로필 범위(멀티플렉스 게이트웨이)
         self.loop: asyncio.AbstractEventLoop | None = None  # 게이트웨이 이벤트 루프(엔진이 도는 곳)
         self._loop_thread: int | None = None
 
@@ -226,12 +242,14 @@ class CommutePlugin:
 
     async def _brief_complete(self, messages: list[dict]) -> str:
         """아침 브리핑 뉴스 요약(하루 한 번). Hermes 현재 모델을 쓴다(가입자 대화 모델 설정과 무관)."""
-        r = await self.llm.acomplete(messages, max_tokens=1500, timeout=60, purpose="commute-mate morning brief")
+        with self.llm_scope():
+            r = await self.llm.acomplete(messages, max_tokens=1500, timeout=60, purpose="commute-mate morning brief")
         return (r.text or "").strip()
 
     async def _member_complete(self, messages: list[dict]) -> str:
         kw = {"model": self.cfg.member_chat_model} if self.cfg.member_chat_model else {}
-        r = await self.llm.acomplete(messages, max_tokens=1500, timeout=60, purpose="commute-mate member chat", **kw)
+        with self.llm_scope():
+            r = await self.llm.acomplete(messages, max_tokens=1500, timeout=60, purpose="commute-mate member chat", **kw)
         return (r.text or "").strip()
 
     # ------------------------------------------------------------------ Hermes 연결

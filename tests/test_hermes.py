@@ -507,3 +507,40 @@ def test_build_engine_attaches_brief(tmp_path):
     eng = build_engine(db_path=str(tmp_path / "c.db"), general_key="k", realtime_key=None, messenger=FakeMessenger(),
                        allowed={USER}, dev_chat_id=None)
     assert isinstance(eng.brief, MorningBrief) and eng.brief.complete is None and eng.brief.dev is not None
+
+
+# ---------------------------------------------------------------- ctx.llm 프로필 범위 (멀티플렉스 게이트웨이, 12/15 UnscopedSecretError)
+async def test_llm_calls_run_inside_profile_scope():
+    from contextlib import contextmanager
+    from dataclasses import replace as dc_replace
+    from types import SimpleNamespace
+
+    state = {"in": False, "binds": 0}
+    seen = []
+
+    @contextmanager
+    def scope():
+        state["in"], state["binds"] = True, state["binds"] + 1
+        try:
+            yield
+        finally:
+            state["in"] = False
+
+    class HostLLM:
+        async def acomplete(self, messages, **kw):
+            seen.append((kw["purpose"], state["in"]))
+            return SimpleNamespace(text="답")
+
+    plugin = CommutePlugin(dc_replace(_cfg(), invite_code="abc"), engine_factory=lambda _m: None, lock=lambda _p: object())
+    plugin.llm, plugin.llm_scope = HostLLM(), scope
+    await plugin._member_complete([{"role": "user", "content": "x"}])
+    await plugin._brief_complete([{"role": "user", "content": "x"}])
+    assert seen == [("commute-mate member chat", True), ("commute-mate morning brief", True)]
+    assert state == {"in": False, "binds": 2}
+
+
+def test_llm_scope_outside_hermes_is_a_no_op():
+    from commute_mate.hermes import llm_scope
+
+    with llm_scope():
+        pass
