@@ -24,6 +24,7 @@ from typing import Protocol
 import holidays
 
 from commute_mate import messages as M
+from commute_mate.brief.service import BriefTarget
 from commute_mate.clock import Clock, hhmm, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import TOLERANCE_S, Pace, TrainETA, auto_train, pace
@@ -42,6 +43,8 @@ log = logging.getLogger(__name__)
 GO_WORDS = {"나가요", "나가", "/go"}
 BOARD_WORDS = {"탔어", "탔어요", "/ride"}
 HOME_WORDS = {"집 위치", "집위치", "/home"}
+BRIEF_ON_WORDS = {"브리핑 켜기"}
+BRIEF_OFF_WORDS = {"브리핑 끄기"}
 HOME_WAIT_S = 30 * 60  # "집 위치" 뒤 이만큼 위치를 기다린다. 그 밖의 위치는 Hermes(LLM)로 간다
 STRANGER_REPLY_S = 10 * 60  # 가입 안 된 사람에게 다시 답하기까지
 LEAVE_ASK_S = 10 * 60  # /leave 뒤 [탈퇴] 버튼이 유효한 시간
@@ -64,7 +67,7 @@ USER_TARGET = "user"  # 사용자가 고른 목표(target_judgment): 출발 목�
 AUTO_TARGET = "auto"  # 안 고르면 탈 자동 열차. [나가요] 뒤 한 번 정하고 그 열차가 떠날 때까지 유지한다
 LIST_SKIP_S = 60  # 출발 목록에서 이만큼 안에 들어오는 열차는 뺀다(고를 시간이 없다). 고른·자동 열차는 남긴다
 SETTING_ACTIONS = ("usual_depart", "weekdays", "walk_time", "transfer_time")  # 등록 설정. 역·방향·환승역은 /start로만
-CHANGE_ACTIONS = ("go", "boarded", "target", "not_boarded", "depart_time", "stop", "skip", "undo", *SETTING_ACTIONS)
+CHANGE_ACTIONS = ("go", "boarded", "target", "not_boarded", "depart_time", "stop", "skip", "undo", *SETTING_ACTIONS, "brief")
 GO_BACK_MAX_S = 30 * 60  # go: 이보다 전에 나온 시각은 받지 않는다. DEPART_GIVEUP_S보다 작아야 시작하자마자 포기(만료)하지 않는다
 GO_AHEAD_S = 120  # go: 이보다 뒤 시각이면 "그때 나간다"로 보고 오늘 출발 시각을 바꾼다
 _KR = holidays.country_holidays("KR")
@@ -165,6 +168,7 @@ class Engine:
         self._dev_last: dict[str, datetime] = {}
         self._stranger_at: dict[int, datetime] = {}  # 가입 안 된 사람에게 마지막으로 답한 때
         self.member_chat = None  # MemberChat: 가입자의 자유 문장에 답한다(Hermes 플러그인이 붙인다)
+        self.brief = None  # MorningBrief: 매일 07:00 아침 브리핑(assemble.build_engine이 붙인다). 없으면 보내지 않는다
         self._bg: set[asyncio.Task] = set()
         self._leave_asks: dict[int, datetime] = {}  # chat -> /leave 보낸 시각 (기억만, 재시작하면 다시 묻는다)
 
@@ -414,6 +418,25 @@ class Engine:
                 s2, _ = apply(s, Ev.EXPIRE, now)
                 self.store.save_session(s2)
                 self.store.log_event(s.id, "expired")
+        if self.brief is not None:  # 출근 알림 뒤에 부른다. 준비(네트워크·GPT)는 백그라운드라 기다리지 않는다
+            await self.brief.minute(self._brief_targets(self.clock.now().date()))
+
+    def _brief_targets(self, day: date) -> list[BriefTarget]:
+        """아침 브리핑 받을 사람: 출근 기능을 쓸 수 있고, 경로가 있고, 첫 등록일이 오늘보다 앞이고(없으면 기존 사람), 끄지 않은 사람."""
+        out = []
+        for chat, route in self.store.all_routes().items():
+            if not self._ok(chat) or self.store.brief_off(chat):
+                continue
+            reg = self.store.registered_on(chat)
+            if reg is not None and reg >= day:
+                continue
+            legs = [route, *([route["leg2"]] if route.get("leg2") else [])]
+            out.append(BriefTarget(
+                chat=chat, board_cd=route["board_cd"], station=route["stations"][0]["name"],
+                lines=tuple(lr["line"].lstrip("0") for lr in legs),
+                depart_s=self._depart_s(route) if self._commute_day(route, day) else None,
+            ))
+        return out
 
     async def tick(self) -> None:
         sd, now = self._now()
@@ -865,6 +888,11 @@ class Engine:
             return await self._change_depart(chat, s, sd, now, time)
         if action == "usual_depart":
             return await self._change_usual(chat, s, sd, now, time)
+        if action == "brief":
+            off = {"on": False, "off": True}.get((value or "").strip().lower())
+            if off is None:
+                return ChangeResult(False, M.WHICH_BRIEF)
+            return ChangeResult(True, await self._set_brief(chat, off))
         if action in SETTING_ACTIONS:
             return await self._change_setting(chat, action, (value or "").strip())
         if action == "skip":
@@ -1054,6 +1082,9 @@ class Engine:
             self.store.save_onboarding(chat, draft)
             await self._reply(chat, self.onb.prompt(draft))
             return
+        if t in BRIEF_ON_WORDS or t in BRIEF_OFF_WORDS:  # 등록 중에도 받는다
+            await self._set_brief(chat, t in BRIEF_OFF_WORDS)
+            return
         has_route = self.store.get_route(chat) is not None
         draft = self.store.get_onboarding(chat)
         if draft and self._onboarding_idle(draft):
@@ -1094,6 +1125,12 @@ class Engine:
         else:
             await self.msgr.send(chat, M.HELP if self.store.get_route(chat) else M.NO_ROUTE)
 
+    async def _set_brief(self, chat: int, off: bool) -> str:
+        self.store.set_brief_off(chat, off)
+        text = M.BRIEF_OFF if off else M.BRIEF_ON
+        await self._say(chat, text)
+        return text
+
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
         self._bg.add(task)
@@ -1128,6 +1165,8 @@ class Engine:
         if chat not in self.cfg.allowed:
             return True  # 가입자에게는 AI 대화를 열지 않는다: 엔진이 전부 받고 모르는 말에는 도움말로 답한다
         if t.startswith("/start") or t == "/leave" or t in GO_WORDS or t in BOARD_WORDS or t in HOME_WORDS:
+            return True
+        if t in BRIEF_ON_WORDS or t in BRIEF_OFF_WORDS:
             return True
         if t in ("/status", "/cmreset") and chat == self.cfg.dev_chat_id:
             return True
@@ -1288,7 +1327,7 @@ class Engine:
     def claims_callback(data: str) -> bool:
         """엔진이 만든 버튼 값인지. Hermes 기본 버튼과 섞이지 않게 플러그인이 이 형식만 받는다."""
         d = data or ""
-        return d.startswith("ob|") or d in ("t:yes", "t:no", "lv:yes", "lv:no") or M.parse_cb(d) is not None
+        return d.startswith("ob|") or d in ("t:yes", "t:no", "lv:yes", "lv:no", "bf:off") or M.parse_cb(d) is not None
 
     @staticmethod
     def _onboarding_idle(draft: dict) -> bool:
@@ -1325,6 +1364,9 @@ class Engine:
             return None
         if data in ("lv:yes", "lv:no"):
             return await self._leave_answer(chat, data)
+        if data == "bf:off":  # 아침 브리핑의 [내일부터 그만 받기]
+            self.store.set_brief_off(chat, True)
+            return M.BRIEF_OFF_TOAST
         parsed = M.parse_cb(data)
         if parsed is None:
             return "다시 눌러 주세요"
@@ -1393,7 +1435,13 @@ class Engine:
 
     async def status_context(self, chat: int) -> str | None:
         """Hermes가 허용 사용자의 메시지마다 붙이는 출근 메이트 메모: 오늘 상태와 GPT의 역할·규칙.
-        출근 전에도 붙인다. 봇 알림은 GPT 대화 기록에 없어서 이 메모가 없으면 GPT가 오늘 상황을 지어낸다(12/15)."""
+        출근 전에도 붙인다. 봇 알림은 GPT 대화 기록에 없어서 이 메모가 없으면 GPT가 오늘 상황을 지어낸다(12/15).
+        오늘 아침 브리핑을 보냈으면 그 내용도 붙인다("우산 챙겨야 해?"에 지어내지 않게)."""
+        text = await self._status_context(chat)
+        body = self.brief.body_for(chat, self.clock.now().date()) if self.brief is not None else None
+        return f"{text}\n{M.context_brief(body)}" if text and body else text
+
+    async def _status_context(self, chat: int) -> str | None:
         sd, now = self._now()
         route = self.store.get_route(chat)
         if route is None:
@@ -1451,6 +1499,8 @@ class Engine:
             self.store.save_onboarding(chat, draft)
             await self._reply(chat, reply)
             return
+        if self.store.get_route(chat) is None:  # 처음 등록: 아침 브리핑은 다음 날부터
+            self.store.set_registered(chat, self.clock.now().date())
         self.store.save_route(chat, route)
         self.store.clear_onboarding(chat)
         self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}
@@ -1470,6 +1520,8 @@ class Engine:
         lines = [f"운행일 {sd} · 위치 조회 {self.store.api_count(str(sd))}건"]
         if self.cfg.invite_code:
             lines.append(f"가입 {self.store.member_count()}/{self.cfg.max_members}")
+        if self.brief is not None:
+            lines.append(self.brief.status_line(self.clock.now().date()))
         for s in self.store.sessions_on(str(sd)):
             lines.append(f"chat {s.chat_id}: {s.state.value} v{s.version} 목표 {s.target_key} 열차 {s.train_key}")
         for chat, route in self.store.all_routes().items():

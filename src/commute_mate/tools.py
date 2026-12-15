@@ -63,7 +63,8 @@ SCHEMAS["commute_change"] = {
                                "target: 탈 열차([나가요] 뒤, 타기 전) / not_boarded: 아직 안 탔음 / depart_time: 오늘만 출발 시각([나가요] 전) / "
                                "stop: 오늘 그만 / skip: 오늘 쉼 / undo: 직전 정정 되돌리기. "
                                "등록 설정 — usual_depart: 평소 출발 시각(출근 알림은 그 15분 전) / weekdays: 출근 요일 / "
-                               "walk_time: 집에서 승강장까지 걷는(뛰는) 시간 / transfer_time: 환승 시간",
+                               "walk_time: 집에서 승강장까지 걷는(뛰는) 시간 / transfer_time: 환승 시간 / "
+                               "brief: 매일 07:00 아침 브리핑 켜기(value on)·끄기(value off)",
             },
             "train": {"type": "string", "description": "boarded·target의 열차: 승차역 시각 'HH:MM'(예: '08:41'), 'prev'(지금 열차의 앞 열차), 'next'(다음 열차), 또는 choices의 key"},
             "time": {"type": "string", "description": "'HH:MM'. go: 집을 나선 시각(지금이면 생략, 앞으로의 시각이면 오늘 출발 시각이 된다) / depart_time·usual_depart: 출발 시각"},

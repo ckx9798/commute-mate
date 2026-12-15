@@ -396,3 +396,14 @@ def status_context(
         near = [f"{hhmm(c.board_at)} {_CHOICE_KO.get(c.status, c.status)}" + (f"(+{round(c.delay / 60)}분)" if c.delay >= 60 else "") for c in choices]
         lines.append("주변 열차: " + " · ".join(near))
     return context_note(now, state_ko, lines)
+
+
+# ---------------------------------------------------------------- 아침 브리핑
+BRIEF_ON = "🌅 아침 브리핑을 켰어요. 매일 07:00에 조용히 보내 드려요."
+BRIEF_OFF = "🔕 아침 브리핑을 껐어요. 다시 받으려면 '브리핑 켜기'라고 보내 주세요."
+BRIEF_OFF_TOAST = "아침 브리핑을 껐어요. 다시 받으려면 '브리핑 켜기'라고 보내 주세요."
+WHICH_BRIEF = "아침 브리핑을 켤지(on) 끌지(off) 알려 주세요."
+
+
+def context_brief(body: str) -> str:
+    return "[오늘 아침 브리핑으로 보낸 내용]\n" + body
