@@ -1,12 +1,15 @@
 """호선별 역 순서와 승차역 → 하차역 경로.
 
 역 순서는 외부코드(FR_CODE) 숫자 순. 지선(FR_CODE에 '-')·숫자가 아닌 코드는 본선이 아니라 제외한다.
+새 노선(domain/lines.py의 KRIC_LINES)은 '글자 + 숫자' 코드(K226, A042 등)를 받아 그 순서로 정렬한다.
 2호선 본선은 순환이라 끝(243)과 처음(201)이 이어진다.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from commute_mate.domain.lines import KRIC_LINES, fr_sort_key, kric_fr_ok
 
 LOOP_LINES = {"02호선"}
 
@@ -23,14 +26,22 @@ def _fr_num(fr: str) -> int | None:
     return int(fr) if fr.isdigit() else None
 
 
+def _sort_key(s: Station) -> tuple[str, int, int]:
+    k = KRIC_LINES.get(s.line)
+    return fr_sort_key(s.fr, k.base_digits) if k else ("", int(s.fr), 0)
+
+
 def parse_line_stations(rows: list[dict]) -> list[Station]:
+    """1~9호선은 숫자 코드(본선)만, 새 노선(KRIC_LINES)은 글자 + 숫자 코드까지 받는다. 지선('-')은 둘 다 뺀다."""
     out = []
     for r in rows:
         fr = str(r.get("FR_CODE", "")).strip()
-        if _fr_num(fr) is None:
+        line = str(r.get("LINE_NUM", ""))
+        ok = kric_fr_ok(fr) if line in KRIC_LINES else _fr_num(fr) is not None
+        if not ok:
             continue
-        out.append(Station(str(r["STATION_CD"]), str(r["STATION_NM"]).strip(), fr, str(r.get("LINE_NUM", ""))))
-    out.sort(key=lambda s: _fr_num(s.fr))  # type: ignore[arg-type, return-value]
+        out.append(Station(str(r["STATION_CD"]), str(r["STATION_NM"]).strip(), fr, line))
+    out.sort(key=_sort_key)
     return out
 
 
