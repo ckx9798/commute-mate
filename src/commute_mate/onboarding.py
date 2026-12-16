@@ -30,10 +30,11 @@ from commute_mate.domain.onboarding import (
     parse_weekdays,
     walk_run_from_distance,
 )
+from commute_mate.domain.linemap import LineMap, build_line_map
 from commute_mate.domain.lines import line_label
-from commute_mate.domain.stations import LOOP_LINES, Station, bare_name, direction_to, find_station, neighbors, path_between
+from commute_mate.domain.stations import Station, bare_name, find_station
 from commute_mate.seoul.errors import SeoulUnavailable
-from commute_mate.transfer_info import ahead_names, fast_transfer, transfer_seconds
+from commute_mate.transfer_info import fast_transfer, transfer_seconds
 
 Buttons = list[list[tuple[str, str]]]
 LOC_STEPS = ("distance", "distance_loc")  # 위치 메시지를 받는 단계
@@ -57,7 +58,7 @@ class Directory(Protocol):
     async def inout(self, line: str, board_cd: str, next_cd: str) -> int | None: ...
     async def coords(self, cd: str) -> tuple[float, float] | None: ...
     async def unsupported_lines(self, name: str) -> list[str]: ...
-    async def has_trains(self, line: str, path_cds: list[str]) -> bool | None: ...
+    async def has_trains(self, line: str, path_cds: list[str], inout: int = 0) -> bool | None: ...
 
 
 _line_label = line_label
@@ -75,8 +76,8 @@ def _mmss(sec: int) -> str:
     return f"{round(sec / 60)}분"
 
 
-def _too_far(path: list, stations: list, loop: bool) -> bool:
-    return loop and len(path) - 1 > len(stations) // 2
+def _too_far(path: list, m: LineMap) -> bool:
+    return m.loop and len(path) - 1 > len(m.stations) // 2
 
 
 def _brief(path: list[Station]) -> list[dict]:
@@ -86,6 +87,9 @@ def _brief(path: list[Station]) -> list[dict]:
 class Onboarding:
     def __init__(self, directory: Directory):
         self.dir = directory
+
+    async def _map(self, line: str) -> LineMap:
+        return build_line_map(line, await self.dir.stations(line))
 
     def start(self) -> dict:
         return {"step": "board"}
@@ -97,10 +101,12 @@ class Onboarding:
         if step == "line":
             return Reply("어느 호선을 타세요?", [[(_line_label(l), f"line:{l}") for l in draft["lines"]]])
         if step == "direction":
-            return Reply(
-                f"{draft['board_name']}에서 어느 방향으로 가세요? 다음 역을 골라 주세요.",
-                [[(f"{n['name']} 방면", f"dir:{n['cd']}") for n in draft["neighbors"]]],
-            )
+            nbrs = draft["neighbors"]
+            if any(n.get("end") for n in nbrs):  # 갈림역: 버튼마다 끝 역, 한 줄에 하나
+                buttons = [[(f"{n['name']} 방면 ({n['end']})" if n.get("end") else f"{n['name']} 방면", f"dir:{n['cd']}")] for n in nbrs]
+            else:
+                buttons = [[(f"{n['name']} 방면", f"dir:{n['cd']}") for n in nbrs]]
+            return Reply(f"{draft['board_name']}에서 어느 방향으로 가세요? 다음 역을 골라 주세요.", buttons)
         if step == "alight":
             return Reply("어디서 내리세요? 역 이름을 보내 주세요.")
         if step == "transfer":
@@ -201,9 +207,10 @@ class Onboarding:
     async def _set_line(self, d: dict, line: str):
         d["line"] = line
         d["board_cd"] = d["candidates"][line]
-        stations = await self.dir.stations(line)
-        prev_, next_ = neighbors(stations, d["board_cd"], loop=line in LOOP_LINES)
-        d["neighbors"] = [{"cd": s.cd, "name": s.name} for s in (prev_, next_) if s is not None]
+        m = await self._map(line)
+        nbrs = m.neighbors(d["board_cd"])
+        junction = len(nbrs) >= 3  # 갈림역(구로 등)은 버튼에 그 방향 끝 역을 붙인다
+        d["neighbors"] = [{"cd": s.cd, "name": s.name, **({"end": m.end_name(d["board_cd"], s.cd)} if junction else {})} for s in nbrs]
         if not d["neighbors"]:
             d["step"] = "board"
             return d, Reply("이 역은 아직 지원하지 않아요(지선 역일 수 있어요). 다른 역을 보내 주세요."), None
@@ -228,50 +235,47 @@ class Onboarding:
         d.pop("leg2", None)
         d.pop("xfer_options", None)
         d["step"] = "alight"
-        stations = await self.dir.stations(d["line"])
-        target = find_station(stations, inp)
+        m = await self._map(d["line"])
+        target = find_station(list(m.stations), inp)
         if target is None:
-            return await self._transfer_options(d, inp, stations)
-        loop = d["line"] in LOOP_LINES
-        path = path_between(stations, d["board_cd"], d["next_cd"], target.cd, loop=loop)
-        if path is None or _too_far(path, stations, loop):
+            return await self._transfer_options(d, inp, m)
+        path = m.path(d["board_cd"], d["next_cd"], target.cd)
+        if path is None or _too_far(path, m):
             return d, self._wrong_way(d, target.name), None
         d["alight_cd"], d["alight_name"] = target.cd, target.name
         d["stations"] = _brief(path)
         d["step"] = "distance"
         return d, self.prompt(d), None
 
-    async def _transfer_options(self, d: dict, inp: str, stations1: list[Station]):
-        """하차역이 다른 호선이면 한 번 갈아타는 경로 후보를 만든다."""
+    async def _transfer_options(self, d: dict, inp: str, m1: LineMap):
+        """하차역이 다른 호선이면 한 번 갈아타는 경로 후보를 만든다(2호선 지선 ↔ 본선도 별도 노선이라 같은 규칙)."""
         dests = [s for s in await self.dir.find(inp) if s.line != d["line"]]
         if not dests:
             labels = await self.dir.unsupported_lines(inp)
             if labels:
                 return d, _unsupported(inp, labels), None
             return d, Reply(f"'{inp}' 역을 찾지 못했어요. 역 이름을 다시 보내 주세요. (예: 강남)"), None
-        loop1 = d["line"] in LOOP_LINES
         options, behind, failed = [], False, None
         for dest in dests:
             try:
-                st2 = await self.dir.stations(dest.line)
+                m2 = await self._map(dest.line)
             except SeoulUnavailable as e:  # 한 호선만 안 되면 그 호선만 건너뛴다
                 failed = e
                 continue
-            by_name2 = {bare_name(s.name): s for s in st2}  # '서울역'과 '서울'을 같은 역으로
-            loop2 = dest.line in LOOP_LINES
-            for t1 in stations1:
+            by_name2 = {bare_name(s.name): s for s in m2.stations}  # '서울역'과 '서울'을 같은 역으로
+            for t1 in m1.stations:
                 t2 = by_name2.get(bare_name(t1.name))
                 if t2 is None or t1.cd == d["board_cd"] or t2.cd == dest.cd:
                     continue
-                p1 = path_between(stations1, d["board_cd"], d["next_cd"], t1.cd, loop=loop1)
-                if p1 is None or _too_far(p1, stations1, loop1):
+                p1 = m1.path(d["board_cd"], d["next_cd"], t1.cd)
+                if p1 is None or _too_far(p1, m1):
                     behind = True
                     continue
-                nxt2 = direction_to(st2, t2.cd, dest.cd, loop=loop2)
-                p2 = path_between(st2, t2.cd, nxt2.cd, dest.cd, loop=loop2) if nxt2 else None
+                nxt2 = m2.direction_to(t2.cd, dest.cd)
+                p2 = m2.path(t2.cd, nxt2.cd, dest.cd) if nxt2 else None
                 if p2 is None:
                     continue
-                ahead = ahead_names(stations1, d["board_cd"], d["next_cd"], t1.cd, loop1)
+                ahead = m1.ahead_names(d["board_cd"], d["next_cd"], t1.cd)
                 options.append({
                     "line": dest.line, "t_cd": t1.cd, "t_name": t1.name, "stations1": _brief(p1), "stations2": _brief(p2),
                     "n1": len(p1) - 1, "n2": len(p2) - 1,
@@ -420,10 +424,10 @@ class Onboarding:
         retry = Reply("시간표에서 방향을 확인하지 못했어요. 잠시 뒤 '저장'을 다시 눌러 주세요.", [[("저장", "save"), ("처음부터", "restart")]])
         if tag is None or (leg2 and tag2 is None):
             return d, retry, None
-        # 새 노선 구간은 시간표에 바로 가는 열차가 있는지 본다(1~9호선은 바로 True)
-        legs = [(d["line"], d["stations"])] + ([(leg2["line"], leg2["stations"])] if leg2 else [])
-        for line, stations in legs:
-            ok = await self.dir.has_trains(line, [x["cd"] for x in stations])
+        # 새 노선·갈라지는 노선 구간은 시간표에 바로 가는 열차가 있는지 본다(그 밖의 1~9호선은 바로 True)
+        legs = [(d["line"], d["stations"], tag)] + ([(leg2["line"], leg2["stations"], tag2)] if leg2 else [])
+        for line, stations, inout in legs:
+            ok = await self.dir.has_trains(line, [x["cd"] for x in stations], inout=inout)
             if ok is None:
                 return d, retry, None
             if not ok:

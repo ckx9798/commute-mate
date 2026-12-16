@@ -95,7 +95,7 @@ class FakeDirectory:
     async def unsupported_lines(self, name):
         return []
 
-    async def has_trains(self, line, path_cds):
+    async def has_trains(self, line, path_cds, inout=0):
         return True
 
 

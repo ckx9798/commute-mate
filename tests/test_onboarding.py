@@ -72,7 +72,7 @@ def test_inout_none_when_no_common_train():
 # ---- 대화 흐름 ----
 
 LINE2 = [Station(f"0{fr}", n, str(fr), "02호선") for fr, n in [(232, "구로디지털단지"), (233, "대림"), (234, "신도림"), (235, "문래")]]
-LINE1 = [Station("1006", "영등포", "139", "01호선"), Station("1007", "신도림", "140", "01호선"), Station("1008", "구로", "141", "01호선")]
+LINE1 = [Station("1006", "영등포", "139", "01호선"), Station("1007", "신도림", "140", "01호선"), Station("1701", "구로", "141", "01호선")]  # 실제 STATION_CD(1호선은 연결 데이터 노선)
 LINE7 = [Station(f"2{fr}", n, str(fr), "07호선") for fr, n in [(741, "대림"), (742, "남구로"), (743, "가산디지털단지")]]
 
 
@@ -101,7 +101,7 @@ class FakeDirectory:
     async def unsupported_lines(self, name):
         return getattr(self, "unsupported", {}).get(name.strip().removesuffix("역"), [])
 
-    async def has_trains(self, line, path_cds):
+    async def has_trains(self, line, path_cds, inout=0):
         return getattr(self, "trains", True)
 
 
@@ -420,3 +420,82 @@ async def test_kric_line_button_uses_label():
 
     _, reply, _ = await run_with(TwoLines(), ["신도림"])
     assert ("김포골드라인", "line:김포도시철도") in reply.buttons[0] and ("2호선", "line:02호선") in reply.buttons[0]
+
+
+# ---- 2단계: 갈라지는 노선(1호선 실데이터 연결), 2호선 지선 환승 ----
+from commute_mate.domain.lines import line_graph  # noqa: E402
+from commute_mate.onboarding import NO_DIRECT_TRAIN  # noqa: E402
+
+
+def graph_stations(line: str) -> list[Station]:
+    seen, out = set(), []
+    for seg in line_graph()[line]["segments"]:
+        for cd, name in seg:
+            if cd not in seen:
+                seen.add(cd)
+                out.append(Station(cd, name, "", line))
+    return out
+
+
+G1 = graph_stations("01호선")
+G2S = graph_stations("02호선 신정지선")
+G2 = [Station(f"0{fr}", {234: "신도림", 233: "대림", 222: "강남", 235: "문래"}.get(fr, f"역{fr}"), str(fr), "02호선") for fr in range(201, 244)]
+C1 = {s.name: s.cd for s in G1}
+
+
+class BranchDirectory(FakeDirectory):
+    def __init__(self):
+        super().__init__()
+        self.trains_calls = []
+
+    async def find(self, name):
+        from commute_mate.domain.stations import bare_name
+        return [s for s in G1 + G2 + G2S if bare_name(s.name) == bare_name(name)]
+
+    async def stations(self, line):
+        return {"01호선": G1, "02호선": G2, "02호선 신정지선": G2S}[line]
+
+    async def has_trains(self, line, path_cds, inout=0):
+        self.trains_calls.append((line, path_cds[0], path_cds[-1], inout))
+        return not (line == "01호선" and path_cds[0] == C1["부평"] and path_cds[-1] == C1["수원"])
+
+
+SAVE_STEPS = ["dist:600", "times:ok", "8:10", "days:weekdays", "base:3-5", "save"]
+
+
+async def test_junction_direction_buttons_show_ends():
+    _, reply, _ = await run_with(BranchDirectory(), ["구로"])
+    assert reply.buttons == [
+        [("신도림 방면 (연천)", f"dir:{C1['신도림']}")],
+        [("구일 방면 (인천)", f"dir:{C1['구일']}")],
+        [("가산디지털단지 방면 (신창)", f"dir:{C1['가산디지털단지']}")],
+    ]
+
+
+async def test_plain_station_direction_buttons_unchanged():
+    _, reply, _ = await run_with(BranchDirectory(), ["남영"])
+    assert reply.buttons == [[("서울역 방면", f"dir:{C1['서울역']}"), ("용산 방면", f"dir:{C1['용산']}")]]
+
+
+async def test_branch_route_saved_with_path():
+    d = BranchDirectory()
+    _, reply, route = await run_with(d, ["서울역", "line:01호선", f"dir:{C1['남영']}", "수원"] + SAVE_STEPS)
+    names = [x["name"] for x in route["stations"]]
+    assert names[:2] == ["서울역", "남영"] and names[-1] == "수원"
+    assert "구로" in names and "가산디지털단지" in names and "구일" not in names
+    assert d.trains_calls == [("01호선", C1["서울역"], C1["수원"], 1)]  # 정한 방향 태그로 확인
+
+
+async def test_cross_branch_route_rejected_at_save():
+    _, reply, route = await run_with(BranchDirectory(), ["부평", f"dir:{C1['부개']}", "수원"] + SAVE_STEPS)
+    assert route is None and reply.text == NO_DIRECT_TRAIN
+
+
+async def test_spur_transfer_at_shindorim():
+    d = BranchDirectory()
+    kkachisan = next(s.cd for s in G2S if s.name == "까치산")
+    draft, reply, _ = await run_with(d, ["까치산", f"dir:{next(s.cd for s in G2S if s.name == '신정네거리')}", "강남"])
+    assert draft["step"] == "transfer" and reply.buttons[0][0][0].startswith("신도림에서 2호선 (4+")
+    draft, reply, route = await run_with(d, ["까치산", f"dir:{next(s.cd for s in G2S if s.name == '신정네거리')}", "강남", "xfer:0"] + SAVE_STEPS)
+    assert route["line"] == "02호선 신정지선" and route["board_cd"] == kkachisan
+    assert route["leg2"]["line"] == "02호선" and route["leg2"]["xfer_src"] == "data" and route["leg2"]["transfer_s"] == 68 + 60
