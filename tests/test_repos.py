@@ -234,7 +234,9 @@ async def test_unsupported_lines_lists_line1_letter_section_and_gyeongui():
     _, _, _, d = new_dir(FakeKric())
     assert [s.line for s in await d.find("수원")] == ["수인분당선"]
     assert await d.unsupported_lines("수원") == ["1호선"]
-    assert await d.unsupported_lines("홍대입구") == ["경의중앙선"]
+    assert await d.unsupported_lines("홍대입구") == []  # 경의중앙선은 2단계부터 KRIC 노선
+    _, _, _, no_kric = new_dir(None)
+    assert await no_kric.unsupported_lines("홍대입구") == ["경의중앙선"]
 
 
 async def test_inout_for_kric_line_uses_order_and_up_end():
@@ -283,5 +285,5 @@ async def test_find_matches_names_with_or_without_station_suffix():
     c, st0 = SeoulStationClient(), Store(":memory:")
     d = StationDirectory(c, CachedTimetables(st0, c, kric=FakeKric()), st0, kric_enabled=True)
     for q in ("서울역", "서울"):
-        assert {s.line for s in await d.find(q)} == {"01호선", "공항철도", "GTX-A"}
-    assert await d.unsupported_lines("서울역") == ["경의중앙선"]
+        assert {s.line for s in await d.find(q)} == {"01호선", "공항철도", "GTX-A", "경의선"}
+    assert await d.unsupported_lines("서울역") == []

@@ -1,4 +1,4 @@
-from commute_mate.domain.lines import KRIC_LINES, line_label, realtime_name, seg_seconds
+from commute_mate.domain.lines import KRIC_LINES, base_line, graph_codes, line_label, realtime_name, seg_seconds, virtual_lines
 from commute_mate.domain.stations import parse_line_stations
 
 
@@ -25,7 +25,7 @@ def test_branch_codes_still_excluded_and_line1_letters_excluded():
 
 
 def test_unknown_line_with_letter_codes_excluded():
-    assert parse_line_stations([row("경의선", "홍대입구", "K314", "1264")]) == []
+    assert parse_line_stations([row("GTX-B", "여의도", "B03", "9999")]) == []
 
 
 def test_line_helpers():
@@ -34,7 +34,29 @@ def test_line_helpers():
     assert realtime_name("01호선") == "1호선" and realtime_name("서해선") == "서해선" and realtime_name("우이신설경전철") is None and realtime_name("공항철도") is None
 
 
-def test_table_has_thirteen_lines_and_uisinseol_up_is_high():
-    assert len(KRIC_LINES) == 13
+def test_table_has_fifteen_lines_and_uisinseol_up_is_high():
+    assert len(KRIC_LINES) == 15  # 1단계 13 + 2단계 경의중앙·경춘
     assert KRIC_LINES["우이신설경전철"].up_end == "high"
     assert {k for k, v in KRIC_LINES.items() if v.up_end == "high"} == {"우이신설경전철"}
+
+
+def test_spur_lines_use_base_line():
+    assert base_line("02호선 성수지선") == "02호선" and base_line("05호선") == "05호선"
+    assert realtime_name("02호선 신정지선") == "2호선"
+    assert line_label("02호선 성수지선") == "2호선 성수지선"
+    assert virtual_lines("02호선") == ["02호선 성수지선", "02호선 신정지선"] and virtual_lines("05호선") == []
+
+
+def test_branch_kric_lines():
+    gy, gc = KRIC_LINES["경의선"], KRIC_LINES["경춘선"]
+    assert (gy.label, gy.op, gy.ln, gy.realtime, gy.up_ends, gy.seg_s) == ("경의중앙선", "KR", "K4", "경의중앙선", ("문산",), 420)
+    assert (gc.label, gc.op, gc.ln, gc.realtime, gc.up_ends, gc.seg_s) == ("경춘선", "KR", "K2", "경춘선", ("청량리", "광운대"), 540)
+    assert line_label("경의선") == "경의중앙선"
+    assert KRIC_LINES["수인분당선"].up_ends == ()
+
+
+def test_graph_codes_cover_line_in_segment_order():
+    cds = graph_codes("01호선")
+    assert len(cds) == len(set(cds)) == 102  # 서울시 1호선 역 수(12/16)
+    assert cds[:4] == ["1919", "1918", "1917", "1916"]  # 연천 → 소요산이 먼저
+    assert graph_codes("03호선") == []

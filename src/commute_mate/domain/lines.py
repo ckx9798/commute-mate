@@ -10,18 +10,27 @@
 - seg_s: 후보 열차 판정의 역당 한도(초). 12/16 KRIC 실측 최대 + 60초를 30초 단위로 올림(180초 아래로는 두지 않음).
   scripts/build_kric_map.py가 다시 재서 출력한다. 1~9호선은 180초
 - base_digits: 역 코드 숫자의 기본 자리수. 더 긴 코드는 그 앞 역 뒤에 끼운다(공항철도 A042 = A04 다음)
+- up_ends: 갈라지는 노선(경의중앙·경춘)의 상행 끝 역 이름. 고른 다음 역 쪽으로 가면 이 역이 나오면 상행(up_end 대신)
 설계: docs/superpowers/specs/2026-12-16-new-lines-phase1-design.md
+
+갈라지는 노선(2단계)의 연결은 data/line_graph.json(scripts/build_line_graph.py로 생성). 2호선 성수·신정 지선은
+본선과 따로 다니는 셔틀이라 별도 노선(`02호선 성수지선` 등)으로 두고, base는 서울시 LINE_NUM이다.
+설계: docs/superpowers/specs/2026-12-16-branch-lines-phase2-design.md
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 from typing import Literal
 
 from commute_mate.domain.timetable import MAX_SEGMENT_S
 
 _CODE = re.compile(r"^([A-Za-z]*)(\d+)$")
+GRAPH_FILE = Path(__file__).resolve().parents[1] / "data" / "line_graph.json"
 
 
 @dataclass(frozen=True)
@@ -33,6 +42,7 @@ class KricLine:
     up_end: Literal["low", "high"]
     seg_s: int
     base_digits: int | None = None
+    up_ends: tuple[str, ...] = ()
 
 
 KRIC_LINES: dict[str, KricLine] = {
@@ -49,10 +59,39 @@ KRIC_LINES: dict[str, KricLine] = {
     "인천2호선": KricLine("인천2호선", "IC", "I2", None, "low", 270),
     "의정부경전철": KricLine("의정부경전철", "UL", "U1", None, "low", 180),
     "용인경전철": KricLine("용인에버라인", "EV", "E1", None, "low", 210),
+    # 2단계(갈라지는 노선). seg_s: 경의중앙은 K2201 한 대의 금촌→금릉 1200초를 빼고 잰 최대 360초 + 60(12/16)
+    "경의선": KricLine("경의중앙선", "KR", "K4", "경의중앙선", "low", 420, up_ends=("문산",)),
+    "경춘선": KricLine("경춘선", "KR", "K2", "경춘선", "low", 540, up_ends=("청량리", "광운대")),
 }
 
 
 _OTHER_LABELS = {"경의선": "경의중앙선"}  # 지원하지 않는 노선도 익숙한 이름으로 안내
+
+
+@cache
+def line_graph() -> dict[str, dict]:
+    """{노선: {"base": 서울시 LINE_NUM 또는 None, "segments": [[[STATION_CD, 이름], ...], ...]}}. 파일이 없으면 빈 값."""
+    try:
+        return json.loads(GRAPH_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def graph_codes(line: str) -> list[str]:
+    """연결 데이터의 역 코드를 구간 순서대로(중복 없이). 데이터가 없는 노선은 빈 목록."""
+    out: list[str] = []
+    for seg in (line_graph().get(line) or {}).get("segments", []):
+        out += [cd for cd, _ in seg if cd not in out]
+    return out
+
+
+def base_line(line: str) -> str:
+    """별도 노선(2호선 지선)의 서울시 LINE_NUM. 나머지는 그대로."""
+    return (line_graph().get(line) or {}).get("base") or line
+
+
+def virtual_lines(base: str) -> list[str]:
+    return [line for line, g in line_graph().items() if g.get("base") == base]
 
 
 def line_label(line: str) -> str:
@@ -71,7 +110,7 @@ def seg_seconds(line: str) -> int:
 
 def realtime_name(line: str) -> str | None:
     k = KRIC_LINES.get(line)
-    return k.realtime if k else line.lstrip("0")
+    return k.realtime if k else base_line(line).lstrip("0")
 
 
 def kric_fr_ok(fr: str) -> bool:

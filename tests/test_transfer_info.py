@@ -58,3 +58,9 @@ def test_new_line_names_map_to_transfer_data_names():
     # 서울시 LINE_NUM(김포도시철도, 신분당선)을 환승 자료의 이름(김포골드라인, 신분당)으로 맞춘다
     assert transfer_seconds("05호선", "김포공항", "김포도시철도") is not None
     assert transfer_seconds("02호선", "강남", "신분당선") is not None
+
+
+def test_spur_transfer_reads_as_line2():
+    # 자료의 (2호선, 성수, 2호선) 00:19 + 버퍼 60초
+    assert transfer_seconds("02호선", "성수", "02호선 성수지선") == 19 + 60
+    assert transfer_seconds("02호선 신정지선", "신도림", "02호선") == 68 + 60

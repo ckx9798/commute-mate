@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from commute_mate.domain.lines import KRIC_LINES
+from commute_mate.domain.lines import KRIC_LINES, base_line
 import csv
 import logging
 import re
@@ -32,7 +32,7 @@ def _station(name: str) -> str:
 
 
 def _line(name: str) -> str:
-    n = (name or "").strip()
+    n = base_line((name or "").strip())  # 2호선 지선(별도 노선)은 자료에서 2호선
     if n in KRIC_LINES:  # 서울시 LINE_NUM(김포도시철도 등) → 자료의 이름(김포골드라인 등)
         n = KRIC_LINES[n].label
     n = n.lstrip("0")
