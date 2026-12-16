@@ -544,3 +544,10 @@ def test_llm_scope_outside_hermes_is_a_no_op():
 
     with llm_scope():
         pass
+
+
+def test_config_reads_kric_key(tmp_path):
+    (tmp_path / ".env").write_text("SEOUL_GENERAL_KEY=g\nKRIC_SERVICE_KEY=kk\n", encoding="utf-8")
+    assert PluginConfig.load({}, tmp_path / "nohome", tmp_path).kric_key == "kk"
+    (tmp_path / ".env").write_text("SEOUL_GENERAL_KEY=g\n", encoding="utf-8")
+    assert PluginConfig.load({}, tmp_path / "nohome", tmp_path).kric_key is None

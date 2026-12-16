@@ -7,6 +7,7 @@ from commute_mate.brief.service import MorningBrief
 from commute_mate.brief.weather import OpenMeteo
 from commute_mate.clock import Clock, SystemClock
 from commute_mate.engine import Engine, EngineConfig
+from commute_mate.kric import KricClient
 from commute_mate.messenger.base import Messenger
 from commute_mate.seoul.client import SeoulClient
 from commute_mate.seoul.repos import CachedTimetables, StationDirectory
@@ -24,11 +25,14 @@ def build_engine(
     clock: Clock | None = None,
     invite_code: str | None = None,
     max_members: int = 10,
+    kric_key: str | None = None,
 ) -> Engine:
     store = Store(db_path)
     client = SeoulClient(general_key, realtime_key)
-    timetables = CachedTimetables(store, client)
-    directory = StationDirectory(client, timetables, store)
+    # 새 노선(수인분당·신분당 등)은 KRIC 시간표. 키가 없으면 그 노선은 '아직 지원하지 않는 노선'으로 안내한다
+    kric = KricClient(kric_key) if kric_key else None
+    timetables = CachedTimetables(store, client, kric=kric)
+    directory = StationDirectory(client, timetables, store, kric_enabled=kric is not None)
     engine = Engine(
         store,
         messenger,

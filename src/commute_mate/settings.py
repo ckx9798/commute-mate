@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     dev_chat_id: int | None = None
     seoul_general_key: str
     seoul_realtime_key: str | None = None
+    kric_service_key: str | None = None  # 새 노선(수인분당·신분당 등) 시간표. 없으면 1~9호선만
     db_path: str = "/data/commute.db"
     lock_path: str = "/data/bot.lock"
     log_level: str = "INFO"

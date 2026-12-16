@@ -17,7 +17,7 @@
 
 설정은 이 레포의 .env(단독 봇과 같은 파일)에서 읽는다. 프로세스 환경변수가 있으면 그것이 이기고,
 레포 .env에 없는 값은 $HERMES_HOME/.env에서 찾는다.
-  SEOUL_GENERAL_KEY(필수), SEOUL_REALTIME_KEY
+  SEOUL_GENERAL_KEY(필수), SEOUL_REALTIME_KEY, KRIC_SERVICE_KEY(새 노선 시간표, 선택)
   허용 chat: COMMUTE_ALLOWED_CHAT_IDS → 레포 .env의 ALLOWED_CHAT_IDS → Hermes의 TELEGRAM_ALLOWED_USERS
   개발자 chat: COMMUTE_DEV_CHAT_ID → 레포 .env의 DEV_CHAT_ID → 허용 목록의 첫 번째
   DB·잠금: COMMUTE_DB_PATH, COMMUTE_LOCK_PATH(기본: 레포의 data/commute.db, data/bot.lock)
@@ -107,6 +107,7 @@ class PluginConfig:
     max_members: int = 10
     member_chat_model: str | None = None  # 가입자 대화 모델. 없으면 Hermes의 현재 모델
     member_chat_daily: int = 20
+    kric_key: str | None = None  # 새 노선 시간표(KRIC). 없으면 1~9호선만
 
     @classmethod
     def load(cls, environ: dict[str, str], home: Path, repo: Path) -> "PluginConfig":
@@ -127,6 +128,7 @@ class PluginConfig:
             max_members=int(m) if (m := env.get("COMMUTE_MAX_MEMBERS") or env.get("MAX_MEMBERS") or "").isdigit() else 10,
             member_chat_model=env.get("COMMUTE_MEMBER_CHAT_MODEL") or env.get("MEMBER_CHAT_MODEL") or None,
             member_chat_daily=int(d) if (d := env.get("COMMUTE_MEMBER_CHAT_DAILY") or env.get("MEMBER_CHAT_DAILY") or "").isdigit() else 20,
+            kric_key=env.get("KRIC_SERVICE_KEY") or None,
         )
 
     @property
@@ -228,6 +230,7 @@ class CommutePlugin:
                 dev_chat_id=self.cfg.dev_chat_id,
                 invite_code=self.cfg.invite_code,
                 max_members=self.cfg.max_members,
+                kric_key=self.cfg.kric_key,
             )
         if self.llm is not None and getattr(self.engine, "brief", None) is not None:
             self.engine.brief.complete = self._brief_complete
@@ -287,8 +290,8 @@ class CommutePlugin:
         ))
         app.add_handler(CallbackQueryHandler(self.on_callback, pattern=self.engine.claims_callback))
         self._start_loops()
-        log.info("출근 메이트 연결: 허용 %s, DB %s, 실시간 키 %s", sorted(self.cfg.allowed), self.cfg.db_path,
-                 "있음" if self.cfg.realtime_key else "없음")
+        log.info("출근 메이트 연결: 허용 %s, DB %s, 실시간 키 %s, KRIC 키 %s", sorted(self.cfg.allowed), self.cfg.db_path,
+                 "있음" if self.cfg.realtime_key else "없음", "있음" if self.cfg.kric_key else "없음")
 
     async def on_text(self, update, context=None) -> None:
         self._capture_loop()

@@ -51,6 +51,7 @@ def build(settings: Settings) -> tuple[Application, Engine]:
         db_path=settings.db_path,
         general_key=settings.seoul_general_key,
         realtime_key=settings.seoul_realtime_key,
+        kric_key=settings.kric_service_key,
         messenger=TelegramMessenger(app.bot),
         allowed=settings.allowed,
         dev_chat_id=settings.dev_chat_id,
@@ -109,7 +110,7 @@ def main() -> None:
     setup_logging(settings.log_level)
     if "--check" in sys.argv:
         app, _ = build(settings)
-        print(f"OK: 허용 chat {sorted(settings.allowed) or '없음(설정 모드)'}, 실시간 키 {'있음' if settings.seoul_realtime_key else '없음'}, DB {settings.db_path}")
+        print(f"OK: 허용 chat {sorted(settings.allowed) or '없음(설정 모드)'}, 실시간 키 {'있음' if settings.seoul_realtime_key else '없음'}, KRIC 키 {'있음' if settings.kric_service_key else '없음'}, DB {settings.db_path}")
         return
     lock = acquire_lock(settings.lock_path)  # noqa: F841  프로세스가 끝날 때까지 잡고 있는다
     app, _ = build(settings)
