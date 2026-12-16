@@ -5,7 +5,8 @@
 - realtime: 서울시 실시간 위치 API의 노선 이름. None이면 위치를 조회하지 않고 시간표로만 안내한다
   (실시간이 없거나, 신분당처럼 열차 번호 형식이 달라 이을 수 없는 노선)
 - up_end: 실시간 updnLine "0"(상행) 열차가 가는 끝. 역 코드 순서의 작은 쪽이 low. 12/16 실시간 대조로 우이신설만 high
-- seg_s: 후보 열차 판정의 역당 한도(초). 12/16 KRIC 실측 최대 + 60초를 30초 단위로 올림. 1~9호선은 180초
+- seg_s: 후보 열차 판정의 역당 한도(초). 12/16 KRIC 실측 최대 + 60초를 30초 단위로 올림(180초 아래로는 두지 않음).
+  scripts/build_kric_map.py가 다시 재서 출력한다. 1~9호선은 180초
 - base_digits: 역 코드 숫자의 기본 자리수. 더 긴 코드는 그 앞 역 뒤에 끼운다(공항철도 A042 = A04 다음)
 설계: docs/superpowers/specs/2026-12-16-new-lines-phase1-design.md
 """
@@ -33,19 +34,19 @@ class KricLine:
 
 
 KRIC_LINES: dict[str, KricLine] = {
-    "수인분당선": KricLine("수인분당선", "KR", "K1", "수인분당선", "low", 240),
+    "수인분당선": KricLine("수인분당선", "KR", "K1", "수인분당선", "low", 360),
     "신분당선": KricLine("신분당선", "DX", "D1", None, "low", 480),
     "공항철도": KricLine("공항철도", "AR", "A1", "공항철도", "low", 570, base_digits=2),
     "우이신설경전철": KricLine("우이신설선", "UI", "UI", "우이신설선", "high", 390),
-    "서해선": KricLine("서해선", "SW", "WS", None, "low", 300),
+    "서해선": KricLine("서해선", "SW", "WS", None, "low", 450),
     "경강선": KricLine("경강선", "KR", "K5", "경강선", "low", 420),
-    "신림선": KricLine("신림선", "SL", "L1", None, "low", 240),
+    "신림선": KricLine("신림선", "SL", "L1", None, "low", 210),
     "GTX-A": KricLine("GTX-A", "GX", "A", None, "low", 480),
     "김포도시철도": KricLine("김포골드라인", "GM", "G1", None, "low", 450),
     "인천선": KricLine("인천1호선", "IC", "I1", None, "low", 300),
     "인천2호선": KricLine("인천2호선", "IC", "I2", None, "low", 270),
-    "의정부경전철": KricLine("의정부경전철", "UL", "U1", None, "low", 240),
-    "용인경전철": KricLine("용인에버라인", "EV", "E1", None, "low", 270),
+    "의정부경전철": KricLine("의정부경전철", "UL", "U1", None, "low", 180),
+    "용인경전철": KricLine("용인에버라인", "EV", "E1", None, "low", 210),
 }
 
 
