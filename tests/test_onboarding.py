@@ -487,9 +487,29 @@ async def test_branch_route_saved_with_path():
     assert d.trains_calls == [("01호선", C1["서울역"], C1["수원"], 1)]  # 정한 방향 태그로 확인
 
 
-async def test_cross_branch_route_rejected_at_save():
-    _, reply, route = await run_with(BranchDirectory(), ["부평", f"dir:{C1['부개']}", "수원"] + SAVE_STEPS)
-    assert route is None and reply.text == NO_DIRECT_TRAIN
+async def test_cross_branch_alight_rejected_right_away():
+    # 최종 리뷰 I2: 갈래를 바꿔 타는 하차역은 저장까지 가지 않고 하차역 단계에서 바로 안내
+    draft, reply, route = await run_with(BranchDirectory(), ["부평", f"dir:{C1['부개']}", "수원"])
+    assert route is None and draft["step"] == "alight"
+    assert reply.text.startswith("부평에서 수원까지 바로 가는 열차가 없어요")
+
+
+async def test_transfer_options_skip_cross_branch_legs():
+    # 최종 리뷰 I2: 5호선 길동 → 강동 방면 → 송파나루: 올림픽공원(마천 갈래)에서 9호선 환승은 바로 가는 열차가 없어 후보가 아니다
+    g5 = graph_stations("05호선")
+    l9 = [Station("4135", "올림픽공원", "935", "09호선"), Station("4136", "한성백제", "936", "09호선"), Station("4137", "송파나루", "937", "09호선")]
+
+    class D5(BranchDirectory):
+        async def find(self, name):
+            from commute_mate.domain.stations import bare_name
+            return [s for s in g5 + l9 if bare_name(s.name) == bare_name(name)]
+
+        async def stations(self, line):
+            return {"05호선": g5, "09호선": l9}[line]
+
+    c5 = {s.name: s.cd for s in g5}
+    draft, reply, _ = await run_with(D5(), ["길동", f"dir:{c5['강동']}", "송파나루"])
+    assert draft["step"] != "transfer" and not any("올림픽공원" in t for row in reply.buttons for t, _ in row)
 
 
 async def test_spur_transfer_at_shindorim():

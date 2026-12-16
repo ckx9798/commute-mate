@@ -41,15 +41,20 @@ ROUTE = "https://openapi.kric.go.kr/openapi/trainUseInfo/subwayRouteInfo"
 TIMETABLE = "https://openapi.kric.go.kr/openapi/trainUseInfo/subwayTimetable"
 
 # 노선: base(서울시 LINE_NUM, 별도 노선만), kric(역 순서 API lnCd), trunk("fr" | "kric" | None),
-# branches[(갈림역, FR_CODE 정규식, 줄기 앞에 붙이는지)], kric_timetable(KRIC 시간표 노선이면 True)
+# branches[(갈림역, FR_CODE 정규식, 줄기 앞에 붙이는지)], kric_timetable(KRIC 시간표 노선이면 True),
+# services[(끝 역, 끝 역)]: 실제로 열차가 이어 다니는 끝 역 쌍. 이 쌍만 일자 경로가 된다(인천↔신창·청량리↔광운대처럼
+# 갈래를 바꿔 가는 열차는 없다, 12/16 최종 리뷰). 광명 셔틀(영등포↔광명)·서동탄행(광운대↔서동탄)은 연천 쪽 쌍에 들어간다
 SPEC: dict[str, dict] = {
     "01호선": {"kric": "1", "trunk": "fr", "branches": [("소요산", r"^100-\d+$", True), ("구로", r"^P\d+$", False),
-                                                       ("금천구청", r"^P144-1$", False), ("병점", r"^P157-1$", False)]},
-    "05호선": {"kric": "5", "trunk": "fr", "branches": [("강동", r"^P\d+$", False)]},
+                                                       ("금천구청", r"^P144-1$", False), ("병점", r"^P157-1$", False)],
+               "services": [("연천", "인천"), ("연천", "신창"), ("연천", "광명"), ("연천", "서동탄")]},
+    "05호선": {"kric": "5", "trunk": "fr", "branches": [("강동", r"^P\d+$", False)], "services": [("방화", "하남검단산"), ("방화", "마천")]},
     "02호선 성수지선": {"base": "02호선", "kric": "2", "trunk": None, "branches": [("성수", r"^211-\d+$", False)]},
     "02호선 신정지선": {"base": "02호선", "kric": "2", "trunk": None, "branches": [("신도림", r"^234-\d+$", False)]},
-    "경의선": {"kric": "K4", "trunk": "kric", "branches": [("가좌", r"^P\d+$", False)], "kric_timetable": True},
-    "경춘선": {"kric": "K2", "trunk": "fr", "branches": [("상봉", r"^P116$", False)], "kric_timetable": True},
+    "경의선": {"kric": "K4", "trunk": "kric", "branches": [("가좌", r"^P\d+$", False)], "kric_timetable": True,
+               "services": [("임진강", "지평"), ("임진강", "서울역")]},
+    "경춘선": {"kric": "K2", "trunk": "fr", "branches": [("상봉", r"^P116$", False)], "kric_timetable": True,
+               "services": [("청량리", "춘천"), ("광운대", "춘천")]},
 }
 
 
@@ -164,6 +169,14 @@ async def main() -> None:
             if only_kric:
                 print(f"  KRIC에만 있는 역: {only_kric}")
             graph[line] = {"base": spec.get("base"), "segments": segs}
+            if spec.get("services"):
+                cd_of = {norm(x["name"]): x["cd"] for seg in segs for x in seg}
+                ends = {x["cd"] for seg in segs for x in (seg[0], seg[-1])}
+                bad = [p for p in spec["services"] if any(norm(n) not in cd_of or cd_of[norm(n)] not in ends for n in p)]
+                if bad:
+                    errors += 1
+                    print(f"  오류: 끝 역이 아닌 운행 쌍 {bad}")
+                graph[line]["services"] = [[cd_of.get(norm(a)), cd_of.get(norm(b))] for a, b in spec["services"]]
             if not spec.get("kric_timetable"):  # 서울시 시간표 노선: 갈래 구간 연결의 실측 한도
                 trunk_cds = {s["cd"] for s in (segs[len([b for b in spec["branches"] if b[2]])] if spec["trunk"] else [])}
                 tt, edge_s = {}, {}
@@ -207,6 +220,7 @@ async def main() -> None:
     for i, (line, g) in enumerate(graph.items()):
         segs = ",\n    ".join(json.dumps([[s["cd"], s["name"]] for s in seg], ensure_ascii=False) for seg in g["segments"])
         edge = f', "edge_s": {json.dumps(g["edge_s"], ensure_ascii=False, sort_keys=True)}' if "edge_s" in g else ""
+        edge += f', "services": {json.dumps(g["services"])}' if "services" in g else ""
         lines.append(f'  {json.dumps(line, ensure_ascii=False)}: {{"base": {json.dumps(g["base"], ensure_ascii=False)}, "segments": [\n    {segs}\n  ]{edge}}}' + ("," if i < len(graph) - 1 else ""))
     lines.append("}")
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")

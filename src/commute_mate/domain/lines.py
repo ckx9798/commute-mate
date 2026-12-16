@@ -10,7 +10,7 @@
 - seg_s: 후보 열차 판정의 역당 한도(초). 12/16 KRIC 실측 최대 + 60초를 30초 단위로 올림(180초 아래로는 두지 않음).
   scripts/build_kric_map.py가 다시 재서 출력한다. 1~9호선은 180초
 - base_digits: 역 코드 숫자의 기본 자리수. 더 긴 코드는 그 앞 역 뒤에 끼운다(공항철도 A042 = A04 다음)
-- up_ends: 갈라지는 노선(경의중앙·경춘)의 상행 끝 역 이름. 고른 다음 역 쪽으로 가면 이 역이 나오면 상행(up_end 대신)
+- up_ends: 갈라지는 노선(경의중앙·경춘)의 상행 끝 역 이름(연결 데이터의 끝 역). 고른 방향의 운행 끝 역이 이 역이면 상행(up_end 대신)
 설계: docs/superpowers/specs/2026-12-16-new-lines-phase1-design.md
 
 갈라지는 노선(2단계)의 연결은 data/line_graph.json(scripts/build_line_graph.py로 생성). 2호선 성수·신정 지선은
@@ -60,7 +60,7 @@ KRIC_LINES: dict[str, KricLine] = {
     "의정부경전철": KricLine("의정부경전철", "UL", "U1", None, "low", 180),
     "용인경전철": KricLine("용인에버라인", "EV", "E1", None, "low", 210),
     # 2단계(갈라지는 노선). seg_s: 경의중앙은 K2201 한 대의 금촌→금릉 1200초를 빼고 잰 최대 360초 + 60(12/16)
-    "경의선": KricLine("경의중앙선", "KR", "K4", "경의중앙선", "low", 420, up_ends=("문산",)),
+    "경의선": KricLine("경의중앙선", "KR", "K4", "경의중앙선", "low", 420, up_ends=("임진강",)),
     "경춘선": KricLine("경춘선", "KR", "K2", "경춘선", "low", 540, up_ends=("청량리", "광운대")),
 }
 
@@ -70,8 +70,8 @@ _OTHER_LABELS = {"경의선": "경의중앙선"}  # 지원하지 않는 노선�
 
 @cache
 def line_graph() -> dict[str, dict]:
-    """{노선: {"base": 서울시 LINE_NUM 또는 None, "segments": [[[STATION_CD, 이름], ...], ...], "edge_s": {"코드|코드": 초}}}.
-    파일이 없으면 빈 값."""
+    """{노선: {"base": 서울시 LINE_NUM 또는 None, "segments": [[[STATION_CD, 이름], ...], ...], "edge_s": {"코드|코드": 초},
+    "services": [[끝 역 코드, 끝 역 코드], ...]}}. services는 실제로 열차가 이어 다니는 끝 역 쌍. 파일이 없으면 빈 값."""
     try:
         return json.loads(GRAPH_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):

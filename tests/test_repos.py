@@ -386,7 +386,8 @@ def tt_row(no, arr, dep):
 async def test_has_trains_seoul_branch_line_no_through_train():
     bp, sw = gcd("01호선", "부평"), gcd("01호선", "수원")
     _, _, d = branch_dir({(bp, 1): [tt_row("K100", "08:00:00", "08:00:30")], (sw, 1): [tt_row("K200", "08:40:00", "08:40:30")]})
-    path = [s.cd for s in (await d.line_map("01호선")).path(bp, gcd("01호선", "부개"), sw)]  # 구로 경유 나무 경로
+    m = await d.line_map("01호선")  # 부평 → 구로 → 수원은 실제 운행 경로가 아니라 온보딩이 만들지 않지만, 확인도 막는다
+    path = [s.cd for s in m.path(bp, gcd("01호선", "부개"), gcd("01호선", "구로"))] + [s.cd for s in m.path(gcd("01호선", "구로"), gcd("01호선", "가산디지털단지"), sw)][1:]
     assert await d.has_trains("01호선", path, inout=1) is False
     _, _, d2 = branch_dir({(bp, 1): [tt_row("K100", "08:00:00", "08:00:30")], (sw, 1): [tt_row("K100", "08:40:00", "08:40:30")]})
     assert await d2.has_trains("01호선", path, inout=1) is True
@@ -438,3 +439,26 @@ async def test_has_trains_branch_edge_limits():
     path = [gcd("01호선", n) for n in names]
     _, _, d = branch_dir({(path[0], 2): [tt_row("K7001", "05:33:00", "05:33:30")], (path[-1], 2): [tt_row("K7001", "05:51:00", "05:51:30")]})
     assert await d.has_trains("01호선", path, inout=2) is True
+
+
+
+async def test_inout_branch_kric_lines_review_cases():
+    # 최종 리뷰 I1: 경춘 청량리·회기·중랑·광운대에서 춘천 쪽, 경의 문산 북쪽
+    _, _, d = branch_dir(kric=FakeKric())
+    c = lambda n: gcd("경춘선", n)  # noqa: E731
+    for a, b, want in [("청량리", "회기", 2), ("회기", "중랑", 2), ("중랑", "상봉", 2), ("광운대", "상봉", 2), ("회기", "청량리", 1), ("상봉", "광운대", 1)]:
+        assert await d.inout("경춘선", c(a), c(b)) == want, (a, b)
+    g = lambda n: gcd("경의선", n)  # noqa: E731
+    for a, b, want in [("문산", "운천", 1), ("운천", "문산", 2), ("파주", "문산", 1), ("운천", "임진강", 1)]:
+        assert await d.inout("경의선", g(a), g(b)) == want, (a, b)
+
+
+async def test_inout_every_adjacent_pair_on_branch_kric_lines_is_decided():
+    # 이웃한 두 역이면 방향이 늘 정해지고, 반대로 가면 반대 태그
+    _, _, d = branch_dir(kric=FakeKric())
+    for line in ("경의선", "경춘선"):
+        m = await d.line_map(line)
+        for s in m.stations:
+            for n in m.neighbors(s.cd):
+                a, b = await d.inout(line, s.cd, n.cd), await d.inout(line, n.cd, s.cd)
+                assert {a, b} == {1, 2}, (line, s.name, n.name, a, b)

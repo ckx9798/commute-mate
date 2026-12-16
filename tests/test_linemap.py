@@ -84,10 +84,9 @@ def test_loop_travel_same_as_old_engine():
 
 # ---- 1호선(실데이터): 갈림역 구로·금천구청·병점, 연천 연장 ----
 
-def test_line1_variants_are_leaf_pairs_trunk_first():
-    assert len(M1.variants) == 10  # 끝 역 연천·인천·신창·광명·서동탄
-    first = M1.variants[0]
-    assert (first[0].name, first[-1].name) == ("연천", "인천")
+def test_line1_variants_are_service_pairs_trunk_first():
+    # 실제 운행 끝 역 쌍만(인천↔신창처럼 갈래를 바꿔 가는 열차는 없다, 최종 리뷰 I1·I2)
+    assert [(v[0].name, v[-1].name) for v in M1.variants] == [("연천", "인천"), ("연천", "신창"), ("연천", "광명"), ("연천", "서동탄")]
 
 
 def test_junction_has_three_neighbors_trunk_first():
@@ -105,10 +104,10 @@ def test_path_wrong_branch_is_none():
     assert M1.path(CD["구로"], CD["구일"], CD["수원"]) is None
 
 
-def test_tree_path_across_branches_exists():
-    # 부평 → 수원은 나무 경로(구로 경유)가 있다. 바로 가는 열차가 없어 막는 건 저장 전 확인(has_trains)
-    p = M1.path(CD["부평"], CD["부개"], CD["수원"])
-    assert p is not None and "구로" in names(p)
+def test_cross_branch_path_is_none():
+    # 부평 → 수원(구로에서 갈아탐)은 실제 운행 경로가 아니라 경로가 없다
+    assert M1.path(CD["부평"], CD["부개"], CD["수원"]) is None
+    assert not M1.serves(CD["부평"], CD["수원"]) and M1.serves(CD["부평"], CD["소사"]) and M1.serves(CD["서울역"], CD["광명"])
 
 
 def test_direction_to_on_branch():
@@ -165,3 +164,10 @@ def test_missing_station_keeps_other_branches():
     m = build_line_map("01호선", st)
     assert m.path(CD["서울역"], CD["남영"], CD["수원"]) is not None
     assert all("서동탄" not in names(v) for v in m.variants)
+
+
+def test_service_pairs_for_other_branch_lines():
+    ends = lambda line: [(v[0].name, v[-1].name) for v in build_line_map(line, graph_line(line)).variants]  # noqa: E731
+    assert ends("05호선") == [("방화", "하남검단산"), ("방화", "마천")]
+    assert ends("경의선") == [("임진강", "지평"), ("임진강", "서울역")]
+    assert ends("경춘선") == [("청량리", "춘천"), ("춘천", "광운대")]

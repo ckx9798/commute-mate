@@ -165,11 +165,11 @@ class StationDirectory:
 
     async def inout(self, line: str, board_cd: str, next_cd: str) -> int | None:
         k = KRIC_LINES.get(line)
-        if k is not None and k.up_ends:  # 갈라지는 KRIC 노선: 그 방향으로 가면 상행 끝 역이 나오면 상행
-            m = await self.line_map(line)
-            if next_cd not in {s.cd for s in m.neighbors(board_cd)}:
+        if k is not None and k.up_ends:  # 갈라지는 KRIC 노선: 그 방향 운행의 끝 역이 상행 끝이면 상행
+            ups = [e in k.up_ends for e in (await self.line_map(line)).ends_toward(board_cd, next_cd)]
+            if not ups or len(set(ups)) > 1:
                 return None
-            return 1 if any(n in k.up_ends for n in m.ahead_names(board_cd, next_cd, board_cd)) else 2
+            return 1 if ups[0] else 2
         if k is not None:  # 새 노선: 역 순서와 노선 표의 상행 끝으로(KRIC 시간표는 방향이 섞여 온다)
             idx = {s.cd: i for i, s in enumerate(await self.stations(line))}
             if board_cd not in idx or next_cd not in idx:

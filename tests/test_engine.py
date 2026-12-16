@@ -1241,15 +1241,16 @@ async def test_saved_line1_route_unchanged():
 
 
 async def test_kric_branch_passing_train_uses_both_previous_stations(monkeypatch):
-    # 경의중앙 가좌에서 홍대입구 쪽: 바로 앞 역이 디지털미디어시티·신촌 둘. 신촌을 방금 지나 가좌를 통과하는 K9는 후보가 아니다
+    # 경의중앙 가좌에서 디지털미디어시티(문산) 쪽: 바로 앞 역이 홍대입구(용산 쪽)·신촌(서울역 갈래) 둘.
+    # 신촌을 방금 지나 가좌를 통과하는 K9는 후보가 아니다
     c = GC["경의선"]
     sched = {
         c["신촌"]: [TrainStop("K9", None, H(7, 58))],
         c["가좌"]: [TrainStop("K9", None, H(8, 0)), TrainStop("K10", H(8, 5), H(8, 5, 30))],
-        c["홍대입구"]: [TrainStop("K9", H(8, 2), H(8, 2, 30)), TrainStop("K10", H(8, 7), H(8, 7, 30))],
-        c["서강대"]: [TrainStop("K9", H(8, 4), H(8, 4, 30)), TrainStop("K10", H(8, 9), H(8, 9, 30))],
+        c["디지털미디어시티"]: [TrainStop("K9", H(8, 2), H(8, 2, 30)), TrainStop("K10", H(8, 7), H(8, 7, 30))],
+        c["수색"]: [TrainStop("K9", H(8, 4), H(8, 4, 30)), TrainStop("K10", H(8, 9), H(8, 9, 30))],
     }
-    eng, _ = branch_engine(branch_route("경의선", "가좌", "홍대입구", "서강대"), sched)
+    eng, _ = branch_engine(branch_route("경의선", "가좌", "디지털미디어시티", "수색"), sched)
     ctx = await eng._ctx(USER, date(2026, 12, 9))
     assert [x.train_no for x in ctx.cands] == ["K10"]
 

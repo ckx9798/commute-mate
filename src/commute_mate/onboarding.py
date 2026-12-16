@@ -243,6 +243,8 @@ class Onboarding:
         if target is None:
             return await self._transfer_options(d, inp, m)
         path = m.path(d["board_cd"], d["next_cd"], target.cd)
+        if path is None and not m.serves(d["board_cd"], target.cd):  # 갈래를 바꿔 타야 하는 역(부평 → 수원)
+            return d, Reply(f"{d['board_name']}에서 {target.name}까지 바로 가는 열차가 없어요. 같은 노선에서 갈아타야 하는 구간은 아직 지원하지 않아요. 다른 역을 보내 주세요."), None
         if path is None or _too_far(path, m):
             return d, self._wrong_way(d, target.name), None
         d["alight_cd"], d["alight_name"] = target.cd, target.name

@@ -107,6 +107,19 @@ class LineMap:
                     out.append(name)
         return out
 
+    def serves(self, a_cd: str, b_cd: str) -> bool:
+        """두 역을 한 일자 경로(실제 운행)가 잇는지. 갈래를 바꿔 타야 하면 False."""
+        return any(a_cd in cds and b_cd in cds for cds in ({s.cd for s in v} for v in self.variants))
+
+    def ends_toward(self, board_cd: str, next_cd: str) -> list[str]:
+        """board→next 방향으로 가는 일자 경로들의 끝 역 이름(방향 판정)."""
+        out: list[str] = []
+        for v, step in self._oriented(board_cd, next_cd):
+            name = (v[-1] if step == 1 else v[0]).name
+            if name not in out:
+                out.append(name)
+        return out
+
     def end_name(self, board_cd: str, next_cd: str) -> str | None:
         """그 방향의 가장 먼 끝 역 이름(방향 버튼 힌트). 순환선은 끝이 없어 None."""
         if self.loop:
@@ -147,8 +160,10 @@ class LineMap:
 
 
 def build_line_map(line: str, stations: list[Station]) -> LineMap:
-    """연결 데이터가 있으면 끝 역 쌍마다 일자 경로(끝 역은 역 목록 순서, 앞의 끝 → 뒤의 끝). 없으면 역 목록 한 줄."""
-    segs = (line_graph().get(line) or {}).get("segments")
+    """연결 데이터가 있으면 실제 운행 끝 역 쌍(services, 없으면 모든 끝 역 쌍)마다 일자 경로. 일자 경로의 방향은 역 목록 순서로
+    앞의 끝 → 뒤의 끝. 연결 데이터가 없으면 역 목록 한 줄."""
+    g = line_graph().get(line) or {}
+    segs = g.get("segments")
     if not segs:
         return LineMap(tuple(stations), (tuple(stations),), line in LOOP_LINES)
     by_cd = {s.cd: s for s in stations}
@@ -160,8 +175,13 @@ def build_line_map(line: str, stations: list[Station]) -> LineMap:
                     if y not in adj.setdefault(x, []):
                         adj[x].append(y)
     leaves = [s.cd for s in stations if len(adj.get(s.cd, [])) == 1]
+    order = {cd: i for i, cd in enumerate(leaves)}
+    if g.get("services"):
+        pairs = [tuple(sorted(p, key=lambda cd: order[cd])) for p in g["services"] if all(cd in order for cd in p)]
+    else:
+        pairs = [(a, b) for i, a in enumerate(leaves) for b in leaves[i + 1:]]
     variants: list[tuple[Station, ...]] = []
-    for i, a in enumerate(leaves):
+    for a, b in pairs:
         parent: dict[str, str | None] = {a: None}
         q = deque([a])
         while q:
@@ -170,12 +190,11 @@ def build_line_map(line: str, stations: list[Station]) -> LineMap:
                 if y not in parent:
                     parent[y] = x
                     q.append(y)
-        for b in leaves[i + 1:]:
-            if b not in parent:
-                continue  # 빠진 역 때문에 끊긴 갈래
-            chain, x = [], b
-            while x is not None:
-                chain.append(by_cd[x])
-                x = parent[x]
-            variants.append(tuple(reversed(chain)))
+        if b not in parent:
+            continue  # 빠진 역 때문에 끊긴 갈래
+        chain, x = [], b
+        while x is not None:
+            chain.append(by_cd[x])
+            x = parent[x]
+        variants.append(tuple(reversed(chain)))
     return LineMap(tuple(stations), tuple(variants) or (tuple(stations),), False)

@@ -51,7 +51,7 @@ def test_spur_lines_use_base_line():
 
 def test_branch_kric_lines():
     gy, gc = KRIC_LINES["경의선"], KRIC_LINES["경춘선"]
-    assert (gy.label, gy.op, gy.ln, gy.realtime, gy.up_ends, gy.seg_s) == ("경의중앙선", "KR", "K4", "경의중앙선", ("문산",), 420)
+    assert (gy.label, gy.op, gy.ln, gy.realtime, gy.up_ends, gy.seg_s) == ("경의중앙선", "KR", "K4", "경의중앙선", ("임진강",), 420)
     assert (gc.label, gc.op, gc.ln, gc.realtime, gc.up_ends, gc.seg_s) == ("경춘선", "KR", "K2", "경춘선", ("청량리", "광운대"), 540)
     assert line_label("경의선") == "경의중앙선"
     assert KRIC_LINES["수인분당선"].up_ends == ()
