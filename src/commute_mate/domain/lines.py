@@ -50,10 +50,15 @@ KRIC_LINES: dict[str, KricLine] = {
 }
 
 
+_OTHER_LABELS = {"경의선": "경의중앙선"}  # 지원하지 않는 노선도 익숙한 이름으로 안내
+
+
 def line_label(line: str) -> str:
     k = KRIC_LINES.get(line)
     if k:
         return k.label
+    if line in _OTHER_LABELS:
+        return _OTHER_LABELS[line]
     return line.lstrip("0") if line[:1] == "0" else line
 
 
