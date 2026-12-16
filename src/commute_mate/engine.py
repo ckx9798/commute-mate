@@ -32,12 +32,13 @@ from commute_mate.domain.onboarding import DAYS, MAX_HOME_M, parse_minutes, pars
 from commute_mate.domain.lines import KRIC_LINES, realtime_name, seg_seconds
 from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, reached_index
 from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
-from commute_mate.domain.stations import LOOP_LINES, Station
+from commute_mate.domain.linemap import build_line_map
+from commute_mate.domain.stations import Station
 from commute_mate.domain.timetable import Candidate, TrainStop, candidates, stop_for, week_tag
 from commute_mate.messenger.base import Messenger, SendFailed, SendUnknown
 from commute_mate.onboarding import LOC_STEPS, Directory, Onboarding, Reply
 from commute_mate.seoul.errors import SeoulUnavailable
-from commute_mate.transfer_info import ahead_names, fast_transfer, transfer_seconds
+from commute_mate.transfer_info import fast_transfer, transfer_seconds
 
 log = logging.getLogger(__name__)
 
@@ -259,30 +260,16 @@ class Engine:
         except SeoulUnavailable as e:
             await self._dev("stations", f"역 목록 조회 실패({lr['line']}): {e}")
             return None
-        idx = {s.cd: i for i, s in enumerate(stations)}
-        bi, ni = idx.get(lr["board_cd"]), idx.get(lr["next_cd"])
-        if bi is None or ni is None:
-            await self._dev("route", f"경로 역을 역 목록에서 못 찾음: chat={chat} leg={leg}")
-            return None
-        n, loop = len(stations), lr["line"] in LOOP_LINES
-        step = 1 if (bi + 1) % n == ni else -1
-        next_of: dict[str, str] = {}
-        for i, st in enumerate(stations):
-            j = i + step
-            j = j % n if loop else j
-            if 0 <= j < n:
-                next_of[st.cd] = stations[j].cd
         kric_line = lr["line"] in KRIC_LINES
         # 실시간을 끈 새 노선은 앞쪽 역을 하나만(통과 판정용). KRIC가 느릴 때 받는 역 수를 줄인다(12/16 최종 리뷰)
         up_n = 1 if kric_line and realtime_name(lr["line"]) is None else UPSTREAM_N
-        upstream, j = [], bi
-        for _ in range(up_n):
-            j -= step
-            j = j % n if loop else j
-            if not 0 <= j < n:
-                break
-            upstream.append(stations[j].cd)
         path = [x["cd"] for x in lr["stations"]]
+        # 갈라지는 노선은 경로를 품은 일자 경로 위에서 계산하고, 갈림역 뒤 앞쪽 역은 갈래마다 모은다(2단계)
+        travel = build_line_map(lr["line"], stations).travel(lr["board_cd"], lr["next_cd"], path[-1], up_n)
+        if travel is None:
+            await self._dev("route", f"경로 역을 역 목록에서 못 찾음: chat={chat} leg={leg}")
+            return None
+        upstream, next_of = travel.upstream, travel.next_of
         week, inout = week_tag(sd), lr["inout_tag"]
         schedules: dict[str, list[TrainStop]] = {}
         for cd in path + upstream:
@@ -294,7 +281,7 @@ class Engine:
         cands = candidates(
             schedules.get(path[0], []), schedules.get(path[-1], []), len(path) - 1, seg_seconds(lr["line"]),
             nxt=schedules.get(path[1], []) if kric_line else None,
-            prev=(schedules.get(upstream[0], []) if upstream else []) if kric_line else None,
+            prev=[x for cd in travel.prev_cds for x in schedules.get(cd, [])] if kric_line else None,
         )
         if not cands:
             return None
@@ -335,7 +322,7 @@ class Engine:
             lr2["xfer_src"] = "user"
         else:
             lr2.update(transfer_s=sec, xfer_src="data")
-            ahead = ahead_names(stations, route["board_cd"], route["next_cd"], t_cd, route["line"] in LOOP_LINES)
+            ahead = build_line_map(route["line"], stations).ahead_names(route["board_cd"], route["next_cd"], t_cd)
             fast = fast_transfer(route["line"], t_name, ahead, lr2["line"], lr2["stations"][1]["name"])
             if fast:
                 lr2["fast_xfer"] = fast

@@ -1157,3 +1157,98 @@ async def test_ctx_no_realtime_kric_line_fetches_one_upstream(xenv, monkeypatch)
     monkeypatch.setitem(KRIC_LINES, "신림선", dc_replace(KRIC_LINES["신림선"], realtime="신림선"))
     ctx = await eng._ctx(USER, date(2026, 12, 9), 1)
     assert {"4405", "4404", "4401"} <= set(ctx.schedules)
+
+
+# ---- 2단계: 갈라지는 노선(실제 연결 데이터) ----
+from commute_mate.domain.linemap import build_line_map  # noqa: E402
+from commute_mate.domain.lines import line_graph  # noqa: E402
+
+
+def graph_stations(line):
+    seen, out = set(), []
+    for seg in line_graph()[line]["segments"]:
+        for cd, name in seg:
+            if cd not in seen:
+                seen.add(cd)
+                out.append(Station(cd, name, "", line))
+    return out
+
+
+GL = {line: graph_stations(line) for line in ("01호선", "경의선")}
+GC = {line: {s.name: s.cd for s in st} for line, st in GL.items()}
+
+
+class BranchTimetables:
+    def __init__(self, sched):
+        self.sched = sched
+        self.asked = []
+
+    async def stops(self, cd, week, inout):
+        self.asked.append(cd)
+        return self.sched.get(cd, [])
+
+
+class BranchDir(FakeDirectory):
+    async def stations(self, line):
+        return GL[line]
+
+
+def branch_route(line, board, nxt, alight):
+    c = GC[line]
+    path = build_line_map(line, GL[line]).path(c[board], c[nxt], c[alight])
+    return {**ROUTE, "line": line, "board_cd": c[board], "next_cd": c[nxt], "alight_cd": c[alight],
+            "stations": [{"cd": s.cd, "name": s.name} for s in path]}
+
+
+def branch_engine(route, sched):
+    store = Store(":memory:")
+    store.save_route(USER, route)
+    tt = BranchTimetables(sched)
+    eng = Engine(store, FakeMessenger(), FakeClock(kst(2026, 12, 9, 7, 50)), tt, FakePositions(), BranchDir(),
+                 EngineConfig(allowed={USER, DEV}, dev_chat_id=DEV))
+    return eng, tt
+
+
+async def test_branch_route_candidates_only_trains_reaching_alight():
+    c = GC["01호선"]
+    sched = {c["서울역"]: [TrainStop("K100", H(8, 20), H(8, 20, 30)), TrainStop("K200", H(8, 22), H(8, 22, 30))],  # K200은 인천행
+             c["수원"]: [TrainStop("K100", H(9, 10), H(9, 10, 30))]}
+    eng, _ = branch_engine(branch_route("01호선", "서울역", "남영", "수원"), sched)
+    ctx = await eng._ctx(USER, date(2026, 12, 9))
+    assert [x.train_no for x in ctx.cands] == ["K100"]
+
+
+async def test_branch_upstream_schedules_from_both_branches():
+    # 구로에서 신도림 쪽으로 탈 때 들어오는 열차는 구일(경인선)·가산디지털단지(경부선) 양쪽에서 온다
+    c = GC["01호선"]
+    sched = {c["구로"]: [TrainStop("K1", H(8, 20), H(8, 20, 30))], c["서울역"]: [TrainStop("K1", H(8, 40), H(8, 40, 30))]}
+    eng, tt = branch_engine(branch_route("01호선", "구로", "신도림", "서울역"), sched)
+    ctx = await eng._ctx(USER, date(2026, 12, 9))
+    assert {c["구일"], c["개봉"], c["가산디지털단지"], c["독산"]} <= set(ctx.schedules)
+    assert ctx.model._next(c["가산디지털단지"]) == c["구로"] and ctx.model._next(c["구일"]) == c["구로"]
+
+
+async def test_saved_line1_route_unchanged():
+    # 저장된 1호선 부평 → 소사: 앞쪽 역 8개·다음 역이 바꾸기 전 1호선 본선 목록으로 계산한 값과 같다
+    c = GC["01호선"]
+    route = branch_route("01호선", "부평", "부개", "소사")
+    sched = {c["부평"]: [TrainStop("K1", H(8, 20), H(8, 20, 30))], c["소사"]: [TrainStop("K1", H(8, 32), H(8, 32, 30))]}
+    eng, _ = branch_engine(route, sched)
+    ctx = await eng._ctx(USER, date(2026, 12, 9))
+    up = [c[n] for n in ["백운", "동암", "간석", "주안", "도화", "제물포", "도원", "동인천"]]
+    assert set(ctx.schedules) == {x["cd"] for x in route["stations"]} | set(up)
+    assert ctx.model._next(c["소사"]) == c["역곡"] and ctx.model._next(c["백운"]) == c["부평"]
+
+
+async def test_kric_branch_passing_train_uses_both_previous_stations(monkeypatch):
+    # 경의중앙 가좌에서 홍대입구 쪽: 바로 앞 역이 디지털미디어시티·신촌 둘. 신촌을 방금 지나 가좌를 통과하는 K9는 후보가 아니다
+    c = GC["경의선"]
+    sched = {
+        c["신촌"]: [TrainStop("K9", None, H(7, 58))],
+        c["가좌"]: [TrainStop("K9", None, H(8, 0)), TrainStop("K10", H(8, 5), H(8, 5, 30))],
+        c["홍대입구"]: [TrainStop("K9", H(8, 2), H(8, 2, 30)), TrainStop("K10", H(8, 7), H(8, 7, 30))],
+        c["서강대"]: [TrainStop("K9", H(8, 4), H(8, 4, 30)), TrainStop("K10", H(8, 9), H(8, 9, 30))],
+    }
+    eng, _ = branch_engine(branch_route("경의선", "가좌", "홍대입구", "서강대"), sched)
+    ctx = await eng._ctx(USER, date(2026, 12, 9))
+    assert [x.train_no for x in ctx.cands] == ["K10"]
