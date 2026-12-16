@@ -102,12 +102,16 @@ def build_segments(spec: dict, rows: list[dict], order: dict[str, int]) -> list[
 
 
 def edge_max(a: str, b: str, tt: dict[str, list]) -> int:
-    """두 이웃 역 사이 같은 열차의 최대 초(양방향)."""
+    """두 이웃 역 사이 같은 열차의 최대 초(양방향). 앞 역 출발 → 다음 역 출발(종착이면 도착)로 재서 다음 역에 서 있는
+    시간까지 넣는다(갈림역 병점에서 3~4분 서는 서동탄행, 12/16)."""
     best = 0
     sa, sb = {s.train_no: s for s in tt.get(a, [])}, {s.train_no: s for s in tt.get(b, [])}
+    def leave(t):  # 다음 역을 떠나는 시각. 10분 넘게 서면(종착 뒤 같은 번호로 되돌아 나감) 도착 시각
+        return t.dep if t.dep and (t.arr is None or t.dep - t.arr <= 600) else t.arr or t.dep
+
     for no in sa.keys() & sb.keys():
         x, y = sa[no], sb[no]
-        for dep, arr in ((x.dep, y.arr or y.dep), (y.dep, x.arr or x.dep)):
+        for dep, arr in ((x.dep, leave(y)), (y.dep, leave(x))):
             if dep and arr and 0 < arr - dep < 1800:
                 best = max(best, arr - dep)
     return best
