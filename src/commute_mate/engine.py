@@ -29,6 +29,7 @@ from commute_mate.clock import Clock, hhmm, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import TOLERANCE_S, Pace, TrainETA, auto_train, pace
 from commute_mate.domain.onboarding import DAYS, MAX_HOME_M, parse_minutes, parse_walk_run, parse_weekdays, walk_run_from_distance
+from commute_mate.domain.lines import realtime_name, seg_seconds
 from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, reached_index
 from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
 from commute_mate.domain.stations import LOOP_LINES, Station
@@ -287,7 +288,7 @@ class Engine:
             except SeoulUnavailable as e:
                 schedules[cd] = []
                 await self._dev("timetable", f"시간표 조회 실패({cd}): {e}")
-        cands = candidates(schedules.get(path[0], []), schedules.get(path[-1], []), len(path) - 1)
+        cands = candidates(schedules.get(path[0], []), schedules.get(path[-1], []), len(path) - 1, seg_seconds(lr["line"]))
         if not cands:
             return None
         model = DelayModel(schedules, next_of.get)
@@ -376,12 +377,14 @@ class Engine:
             interval = 30 if ctx.by_key[s.train_key].alight_arr - now <= 480 else 60
         if now - ctx.last_fetch < interval:
             return
+        line_name = realtime_name(ctx.leg["line"])
+        if line_name is None:  # 실시간이 없거나 번호가 안 이어지는 새 노선: 조회하지 않고 시간표 기준으로 안내
+            return
         ctx.last_fetch = now
         day = str(ctx.sdate)
         if self.store.api_count(day) >= self.cfg.budget:
             await self._dev("budget", f"오늘 위치 조회 {self.cfg.budget}건 도달. 시간표 기준으로만 계산해요.", every_s=86400)
             return
-        line_name = ctx.leg["line"].lstrip("0")
         try:
             rows = await self.positions.fetch(line_name)
         except SeoulUnavailable as e:

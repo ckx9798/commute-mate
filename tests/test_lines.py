@@ -31,7 +31,7 @@ def test_unknown_line_with_letter_codes_excluded():
 def test_line_helpers():
     assert line_label("02호선") == "2호선" and line_label("김포도시철도") == "김포골드라인" and line_label("경의선") == "경의중앙선" and line_label("GTX-B") == "GTX-B"
     assert seg_seconds("02호선") == 180 and seg_seconds("공항철도") == 570
-    assert realtime_name("01호선") == "1호선" and realtime_name("우이신설경전철") == "우이신설선" and realtime_name("신분당선") is None
+    assert realtime_name("01호선") == "1호선" and realtime_name("서해선") == "서해선" and realtime_name("우이신설경전철") is None and realtime_name("공항철도") is None
 
 
 def test_table_has_thirteen_lines_and_uisinseol_up_is_high():

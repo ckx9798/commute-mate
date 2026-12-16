@@ -158,3 +158,20 @@ def test_different_digits_still_not_matched():
     m = DelayModel(KR, KR_NEXT.get)
     m.add(Observation("1053", "0152", 1, H(8, 1)))
     assert m.delay("K53", H(8, 1), now_s=H(8, 1)) == (0, "tt")
+
+
+
+def test_statn_cd_for_new_line_digits_suffix():
+    from commute_mate.domain.delay import statn_cd_for
+
+    st = [Station("1854", "야탑", "K226", "수인분당선"), Station("1860", "이매", "K227", "수인분당선")]
+    assert statn_cd_for("1075075226", "?", st) == "1854"
+    assert statn_cd_for("1075075227", "", st) == "1860"
+
+
+def test_statn_cd_for_alias_and_station_suffix():
+    from commute_mate.domain.delay import statn_cd_for
+
+    st = [Station("9005", "서울", "X106", "GTX-A"), Station("1510", "세종대왕릉", "K419", "경강선")]
+    assert statn_cd_for("1032000351", "서울역", st) == "9005"
+    assert statn_cd_for("1081000000", "세종왕릉", st) == "1510"

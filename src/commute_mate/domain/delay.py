@@ -135,17 +135,34 @@ class DelayModel:
         return seen[-1] if seen else None
 
 
+_STATION_ALIAS = {"서울역": "서울", "세종왕릉": "세종대왕릉"}  # 실시간 역 이름 → 서울시 역 목록 이름(12/16 확인)
+
+
 def statn_cd_for(statn_id: str, statn_nm: str, stations: list[Station]) -> str | None:
-    """실시간 statnId(예: 1002000233)를 시간표 STATION_CD로. 끝 6자리를 FR_CODE로 보고, 안 되면 이름으로."""
+    """실시간 statnId(예: 1002000233)를 시간표 STATION_CD로.
+    1) 끝 6자리를 FR_CODE로(1~9호선) 2) 새 노선 FR_CODE(K226 등)의 숫자가 statnId 끝자리와 같은 역이 하나면 그 역
+    3) 이름 4) 이름 별칭·끝의 '역' 차이."""
     tail = (statn_id or "")[-6:]
     if tail.isdigit():
         fr = str(int(tail))
         for s in stations:
             if s.fr == fr:
                 return s.cd
-    for s in stations:
-        if s.name == (statn_nm or "").strip():
-            return s.cd
+        n = int(tail)
+        hits = []
+        for s in stations:
+            d = "".join(ch for ch in s.fr if ch.isdigit())
+            if d and not s.fr.isdigit() and n % 10 ** len(d) == int(d):
+                hits.append(s)
+        if len(hits) == 1:
+            return hits[0].cd
+    name = (statn_nm or "").strip()
+    names = [name, _STATION_ALIAS.get(name), name[:-1] if name.endswith("역") else f"{name}역"]
+    names += [k for k, v in _STATION_ALIAS.items() if v == name]
+    for cand in names:
+        for s in stations:
+            if cand and s.name == cand:
+                return s.cd
     return None
 
 

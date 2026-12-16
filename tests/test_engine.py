@@ -1,9 +1,11 @@
-from datetime import datetime
+from dataclasses import replace as dc_replace
+from datetime import date, datetime
 
 import pytest
 
 from commute_mate import messages as M
 from commute_mate.clock import KST, FakeClock
+from commute_mate.domain.lines import KRIC_LINES
 from commute_mate.domain.session import State
 from commute_mate.domain.stations import Station
 from commute_mate.domain.timetable import TrainStop
@@ -482,7 +484,9 @@ async def test_next_train_during_transfer(xenv):
     assert session(store).target_key.startswith("4003@")
 
 
-async def test_second_leg_uses_its_own_line_realtime(xenv):
+async def test_second_leg_uses_its_own_line_realtime(xenv, monkeypatch):
+    # 12/16 결정으로 실제 신림선은 실시간을 끈다(번호가 안 이어짐). 이 테스트는 '2구간이 자기 노선 실시간을 쓴다'를 보므로 켜고 돌린다
+    monkeypatch.setitem(KRIC_LINES, "신림선", dc_replace(KRIC_LINES["신림선"], realtime="신림선"))
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
     clock.set(kst(2026, 12, 9, 8, 5))
@@ -1103,3 +1107,30 @@ async def test_list_send_unknown_is_not_duplicated(env):
     await run_until(eng, clock, kst(2026, 12, 9, 8, 13, 30))
     assert len(listings(msgr)) == 0
     assert any(t.startswith("⏱ 08:16") for t in msgr.texts(USER))
+
+
+
+# ---- 새 노선 1단계: 실시간 없는 노선, 실시간 이름, 노선별 역당 한도 ----
+async def test_no_realtime_line_never_fetches_positions(xenv):
+    eng, store, msgr, clock, pos = xenv  # 2구간 신림선: 실시간 끔(KRIC_LINES realtime None)
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 40))
+    assert pos.lines and "신림선" not in pos.lines and set(pos.lines) == {"2호선"}
+
+
+async def test_kric_line_uses_realtime_name(xenv, monkeypatch):
+    monkeypatch.setitem(KRIC_LINES, "신림선", dc_replace(KRIC_LINES["신림선"], realtime="신림X"))
+    eng, store, msgr, clock, pos = xenv
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 40))
+    assert "신림X" in pos.lines and "신림선" not in pos.lines
+
+
+async def test_ctx_uses_line_seg_limit(xenv, monkeypatch):
+    eng, store, msgr, clock, pos = xenv
+    assert await eng._ctx(USER, date(2026, 12, 9), 1) is not None
+    eng._ctxs.clear()
+    monkeypatch.setitem(KRIC_LINES, "신림선", dc_replace(KRIC_LINES["신림선"], seg_s=30))  # 역당 30초면 2정거장 열차가 안 잡힌다
+    assert await eng._ctx(USER, date(2026, 12, 9), 1) is None
