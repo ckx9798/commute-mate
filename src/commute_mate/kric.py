@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +18,8 @@ from commute_mate.seoul.errors import SeoulUnavailable
 
 URL = "https://openapi.kric.go.kr/openapi/trainUseInfo/subwayTimetable"
 CODES = Path(__file__).parent / "data" / "kric_stations.csv"
+RETRIES = 2
+RETRY_WAIT_S = 0.5
 
 
 class KricUnavailable(SeoulUnavailable):
@@ -33,10 +36,16 @@ class KricClient:
 
     async def station_timetable(self, op: str, ln: str, stin: str, day_cd: str) -> list[dict]:
         params = {"serviceKey": self.key, "format": "json", "railOprIsttCd": op, "lnCd": ln, "stinCd": stin, "dayCd": day_cd}
-        try:
-            r = await self.http.get(URL, params=params)
-        except httpx.HTTPError as e:
-            raise KricUnavailable(self._mask(f"{type(e).__name__}: {e}")) from None
+        for attempt in range(RETRIES + 1):  # 연달아 부르면 KRIC가 연결을 끊는다(12/16): 연결 오류만 잠깐 쉬고 다시
+            try:
+                r = await self.http.get(URL, params=params)
+                break
+            except httpx.TransportError as e:
+                if attempt == RETRIES:
+                    raise KricUnavailable(self._mask(f"{type(e).__name__}: {e}")) from None
+                await asyncio.sleep(RETRY_WAIT_S * (attempt + 1))
+            except httpx.HTTPError as e:
+                raise KricUnavailable(self._mask(f"{type(e).__name__}: {e}")) from None
         if r.status_code != 200:
             raise KricUnavailable(f"HTTP {r.status_code}")
         try:
