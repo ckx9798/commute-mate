@@ -101,14 +101,19 @@ def path_between(stations: list[Station], board_cd: str, next_cd: str, alight_cd
     return None
 
 
+def bare_name(name: str) -> str:
+    """끝의 '역'을 뗀 이름. 서울시 자료는 '서울역'(1·4호선·공항철도)과 '서울'(GTX-A)처럼 섞여 있다."""
+    n = (name or "").strip()
+    return n[:-1] if n.endswith("역") and len(n) > 1 else n
+
+
 def find_station(stations: list[Station], text: str) -> Station | None:
-    q = (text or "").strip()
-    for cand in (q, q[:-1] if q.endswith("역") else None):
-        if not cand:
-            continue
-        for s in stations:
-            if s.name == cand:
-                return s
+    q = bare_name(text)
+    if not q:
+        return None
+    for s in stations:
+        if bare_name(s.name) == q:
+            return s
     return None
 
 

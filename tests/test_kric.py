@@ -83,3 +83,32 @@ async def test_kric_retries_dropped_connection(monkeypatch):
     n["calls"] = -10  # 계속 끊기면 세 번 시도 후 포기
     with pytest.raises(KricUnavailable):
         await c.station_timetable("KR", "K1", "K226", "8")
+
+
+async def test_kric_timeout_not_retried_and_breaker_skips_calls(monkeypatch):
+    # 최종 리뷰 I1: 타임아웃은 다시 부르지 않고, 실패 뒤 잠깐은 KRIC를 부르지 않는다(엔진 루프가 몇 분씩 막히지 않게)
+    import commute_mate.kric as kric_mod
+
+    now = {"t": 1000.0}
+    monkeypatch.setattr(kric_mod.time, "monotonic", lambda: now["t"])
+    n = {"calls": 0}
+
+    def slow(req):
+        n["calls"] += 1
+        raise httpx.ReadTimeout("timed out")
+
+    c = KricClient("SECRET", http=httpx.AsyncClient(transport=httpx.MockTransport(slow)))
+    with pytest.raises(KricUnavailable):
+        await c.station_timetable("KR", "K1", "K226", "8")
+    assert n["calls"] == 1
+    with pytest.raises(KricUnavailable):
+        await c.station_timetable("KR", "K1", "K227", "8")
+    assert n["calls"] == 1  # 쉬는 동안은 부르지 않는다
+    now["t"] += kric_mod.COOLDOWN_S + 1
+    with pytest.raises(KricUnavailable):
+        await c.station_timetable("KR", "K1", "K227", "8")
+    assert n["calls"] == 2
+
+
+def test_kric_default_timeout_is_short():
+    assert KricClient("k").http.timeout.read == 3.0

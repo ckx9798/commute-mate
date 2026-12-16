@@ -29,7 +29,7 @@ from commute_mate.clock import Clock, hhmm, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import TOLERANCE_S, Pace, TrainETA, auto_train, pace
 from commute_mate.domain.onboarding import DAYS, MAX_HOME_M, parse_minutes, parse_walk_run, parse_weekdays, walk_run_from_distance
-from commute_mate.domain.lines import realtime_name, seg_seconds
+from commute_mate.domain.lines import KRIC_LINES, realtime_name, seg_seconds
 from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, reached_index
 from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
 from commute_mate.domain.stations import LOOP_LINES, Station
@@ -272,8 +272,11 @@ class Engine:
             j = j % n if loop else j
             if 0 <= j < n:
                 next_of[st.cd] = stations[j].cd
+        kric_line = lr["line"] in KRIC_LINES
+        # 실시간을 끈 새 노선은 앞쪽 역을 하나만(통과 판정용). KRIC가 느릴 때 받는 역 수를 줄인다(12/16 최종 리뷰)
+        up_n = 1 if kric_line and realtime_name(lr["line"]) is None else UPSTREAM_N
         upstream, j = [], bi
-        for _ in range(UPSTREAM_N):
+        for _ in range(up_n):
             j -= step
             j = j % n if loop else j
             if not 0 <= j < n:
@@ -288,7 +291,11 @@ class Engine:
             except SeoulUnavailable as e:
                 schedules[cd] = []
                 await self._dev("timetable", f"시간표 조회 실패({cd}): {e}")
-        cands = candidates(schedules.get(path[0], []), schedules.get(path[-1], []), len(path) - 1, seg_seconds(lr["line"]))
+        cands = candidates(
+            schedules.get(path[0], []), schedules.get(path[-1], []), len(path) - 1, seg_seconds(lr["line"]),
+            nxt=schedules.get(path[1], []) if kric_line else None,
+            prev=(schedules.get(upstream[0], []) if upstream else []) if kric_line else None,
+        )
         if not cands:
             return None
         model = DelayModel(schedules, next_of.get)

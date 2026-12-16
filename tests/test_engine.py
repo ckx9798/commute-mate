@@ -1134,3 +1134,26 @@ async def test_ctx_uses_line_seg_limit(xenv, monkeypatch):
     eng._ctxs.clear()
     monkeypatch.setitem(KRIC_LINES, "신림선", dc_replace(KRIC_LINES["신림선"], seg_s=30))  # 역당 30초면 2정거장 열차가 안 잡힌다
     assert await eng._ctx(USER, date(2026, 12, 9), 1) is None
+
+
+async def test_ctx_kric_line_excludes_passing_train(xenv):
+    # 최종 리뷰 C2: 신림(4406)을 통과(출발 시각만)하는 4099는 2구간 후보가 아니다. 앞 역 당곡(4405)을 2분 전에 지난다
+    eng, store, msgr, clock, pos = xenv
+    sch = eng.timetables.sched
+    sch["4405"] = sch["4405"] + [TrainStop("4099", None, H(8, 21))]
+    sch["4406"] = sch["4406"] + [TrainStop("4099", None, H(8, 23))]
+    sch["4407"] = sch["4407"] + [TrainStop("4099", H(8, 25), H(8, 25, 30))]
+    sch["4408"] = sch["4408"] + [TrainStop("4099", H(8, 27), H(8, 27, 30))]
+    ctx = await eng._ctx(USER, date(2026, 12, 9), 1)
+    assert ctx is not None and "4099" not in {c.train_no for c in ctx.cands} and "4000" in {c.train_no for c in ctx.cands}
+
+
+async def test_ctx_no_realtime_kric_line_fetches_one_upstream(xenv, monkeypatch):
+    # 최종 리뷰 I1: 실시간을 끈 새 노선은 앞쪽 역을 하나만(통과 판정용) 받는다
+    eng, store, msgr, clock, pos = xenv
+    ctx = await eng._ctx(USER, date(2026, 12, 9), 1)
+    assert set(ctx.schedules) == {"4406", "4407", "4408", "4405"}
+    eng._ctxs.clear()
+    monkeypatch.setitem(KRIC_LINES, "신림선", dc_replace(KRIC_LINES["신림선"], realtime="신림선"))
+    ctx = await eng._ctx(USER, date(2026, 12, 9), 1)
+    assert {"4405", "4404", "4401"} <= set(ctx.schedules)

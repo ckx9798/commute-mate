@@ -130,3 +130,36 @@ def test_turnaround_same_number_not_candidate():
     board = [TrainStop("SSA02", H(8, 0), H(8, 0) + 30), TrainStop("SSA02", H(8, 11), H(8, 11) + 30)]
     alight = [TrainStop("SSA02", H(8, 13), H(8, 13) + 30)]
     assert [c.board_dep for c in candidates(board, alight, 1, seg_s=480)] == [H(8, 11) + 30]
+
+
+# ---- 최종 리뷰 C1·C2: KRIC 실데이터(12/16) 표본 ----
+FIX_KRIC = json.loads((Path(__file__).parent / "fixtures" / "kric_sample.json").read_text(encoding="utf-8"))
+
+
+def kstops(name):
+    return parse_kric_timetable(FIX_KRIC[name])
+
+
+def test_kric_long_trip_only_same_direction():
+    # 신분당은 같은 방향 회차마다 번호를 다시 쓴다(GWA = 광교행, SSA = 신사행). 상현→강남(10정거장, 신사 쪽)은 SSA만
+    old = candidates(kstops("신분당 상현"), kstops("신분당 강남"), 10, seg_s=480)
+    assert any(c.train_no.startswith("GWA") for c in old)  # 다음 역 확인이 없던 규칙은 광교행을 넣었다
+    cs = candidates(kstops("신분당 상현"), kstops("신분당 강남"), 10, seg_s=480, nxt=kstops("신분당 성복"), prev=kstops("신분당 광교중앙"))
+    assert cs and all(c.train_no.startswith("SSA") for c in cs)
+
+
+def test_kric_express_not_boardable_where_it_passes():
+    # 수인분당 급행 K6302·K6304는 보정을 통과(출발 시각만), 공항철도 직통 A1008·A1010은 검암을 통과
+    old = candidates(kstops("수인분당 보정"), kstops("수인분당 선릉"), 19, seg_s=360)
+    assert {"K6302", "K6304"} & {c.train_no for c in old}
+    cs = candidates(kstops("수인분당 보정"), kstops("수인분당 선릉"), 19, seg_s=360, nxt=kstops("수인분당 죽전"), prev=kstops("수인분당 구성"))
+    assert cs and not {"K6302", "K6304"} & {c.train_no for c in cs}
+    ar = candidates(kstops("공항 검암"), kstops("공항 서울역"), 7, seg_s=570, nxt=kstops("공항 계양"), prev=kstops("공항 청라국제도시"))
+    assert ar and not {"A1008", "A1010"} & {c.train_no for c in ar}
+
+
+def test_origin_station_rows_without_arrival_stay_boardable():
+    # 시발역 행도 도착 시각이 없다. 앞 역에 같은 번호가 없으면 시발로 보고 남긴다
+    board = [TrainStop("S1", None, 8 * 3600)]
+    alight = [TrainStop("S1", 8 * 3600 + 120, 8 * 3600 + 150)]
+    assert [c.train_no for c in candidates(board, alight, 1, seg_s=180, nxt=alight, prev=[])] == ["S1"]

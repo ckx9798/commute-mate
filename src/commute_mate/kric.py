@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -20,6 +21,8 @@ URL = "https://openapi.kric.go.kr/openapi/trainUseInfo/subwayTimetable"
 CODES = Path(__file__).parent / "data" / "kric_stations.csv"
 RETRIES = 2
 RETRY_WAIT_S = 0.5
+COOLDOWN_S = 120  # 실패 뒤 이만큼은 KRIC를 부르지 않는다(엔진 루프가 KRIC 장애로 몇 분씩 막히지 않게, 12/16 최종 리뷰)
+_DROPPED = (httpx.RemoteProtocolError, httpx.ConnectError, httpx.ReadError)
 
 
 class KricUnavailable(SeoulUnavailable):
@@ -27,20 +30,30 @@ class KricUnavailable(SeoulUnavailable):
 
 
 class KricClient:
-    def __init__(self, key: str, http: httpx.AsyncClient | None = None, timeout: float = 5.0):
+    def __init__(self, key: str, http: httpx.AsyncClient | None = None, timeout: float = 3.0):
         self.key = key
         self.http = http or httpx.AsyncClient(timeout=timeout)
+        self._down_until = 0.0
+
+    async def station_timetable(self, op: str, ln: str, stin: str, day_cd: str) -> list[dict]:
+        if time.monotonic() < self._down_until:
+            raise KricUnavailable("최근 실패로 잠시 쉬는 중")
+        try:
+            return await self._call(op, ln, stin, day_cd)
+        except KricUnavailable:
+            self._down_until = time.monotonic() + COOLDOWN_S
+            raise
 
     def _mask(self, text: str) -> str:
         return text.replace(self.key, "***") if self.key else text
 
-    async def station_timetable(self, op: str, ln: str, stin: str, day_cd: str) -> list[dict]:
+    async def _call(self, op: str, ln: str, stin: str, day_cd: str) -> list[dict]:
         params = {"serviceKey": self.key, "format": "json", "railOprIsttCd": op, "lnCd": ln, "stinCd": stin, "dayCd": day_cd}
-        for attempt in range(RETRIES + 1):  # 연달아 부르면 KRIC가 연결을 끊는다(12/16): 연결 오류만 잠깐 쉬고 다시
+        for attempt in range(RETRIES + 1):  # 연달아 부르면 KRIC가 연결을 끊는다(12/16): 끊긴 연결만 잠깐 쉬고 다시(타임아웃은 다시 안 함)
             try:
                 r = await self.http.get(URL, params=params)
                 break
-            except httpx.TransportError as e:
+            except _DROPPED as e:
                 if attempt == RETRIES:
                     raise KricUnavailable(self._mask(f"{type(e).__name__}: {e}")) from None
                 await asyncio.sleep(RETRY_WAIT_S * (attempt + 1))

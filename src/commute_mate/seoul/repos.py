@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from commute_mate.domain.lines import KRIC_LINES, line_label, seg_seconds
 from commute_mate.domain.onboarding import inout_from_timetables
-from commute_mate.domain.stations import Station, parse_line_stations, parse_station_coords
+from commute_mate.domain.stations import Station, bare_name, parse_line_stations, parse_station_coords
 from commute_mate.domain.timetable import TrainStop, candidates, kric_day_codes, parse_kric_timetable, parse_station_timetable
 from commute_mate.kric import kric_code
 from commute_mate.seoul.errors import SeoulUnavailable
@@ -83,13 +83,15 @@ class StationDirectory:
 
     @staticmethod
     def _query(name: str) -> str:
-        q = (name or "").strip()
-        return q[:-1] if q.endswith("역") and len(q) > 1 else q
+        return bare_name(name)
 
     async def _rows(self, q: str) -> list[dict]:
+        """서울시 검색은 이름이 정확히 같아야 나온다. 자료에 '서울역'(1·4호선·공항철도)과 '서울'(GTX-A)이 섞여 있어 둘 다 찾는다."""
         if self._last and self._last[0] == q:
             return self._last[1]
-        rows = await self.client.find_station(q)
+        rows = list(await self.client.find_station(q))
+        seen = {str(r.get("STATION_CD")) for r in rows}
+        rows += [r for r in await self.client.find_station(f"{q}역") if str(r.get("STATION_CD")) not in seen]
         self._last = (q, rows)
         return rows
 
@@ -98,12 +100,12 @@ class StationDirectory:
 
     async def find(self, name: str) -> list[Station]:
         q = self._query(name)
-        return [s for s in parse_line_stations(await self._rows(q)) if s.name == q and self._supported(s)]
+        return [s for s in parse_line_stations(await self._rows(q)) if bare_name(s.name) == q and self._supported(s)]
 
     async def unsupported_lines(self, name: str) -> list[str]:
         """그 이름의 역이 있지만 지원하지 않는 노선들의 안내 이름(1호선 경부선 구간, 지선, 경의중앙 등)."""
         q = self._query(name)
-        rows = [r for r in await self._rows(q) if str(r.get("STATION_NM", "")).strip() == q]
+        rows = [r for r in await self._rows(q) if bare_name(str(r.get("STATION_NM", ""))) == q]
         ok = {(s.line, s.cd) for s in parse_line_stations(rows) if self._supported(s)}
         out: list[str] = []
         for r in rows:
@@ -162,8 +164,15 @@ class StationDirectory:
         if line not in KRIC_LINES:
             return True
         try:
+            st = await self.stations(line)
+            idx = {s.cd: i for i, s in enumerate(st)}
+            i, j = idx.get(path_cds[0]), idx.get(path_cds[1])
+            p = (i - (1 if j > i else -1)) if i is not None and j is not None else -1
+            prev_cd = st[p].cd if 0 <= p < len(st) else None
             board = await self.timetables.stops(path_cds[0], 1, 0)
             alight = await self.timetables.stops(path_cds[-1], 1, 0)
+            nxt = alight if path_cds[1] == path_cds[-1] else await self.timetables.stops(path_cds[1], 1, 0)
+            prev = await self.timetables.stops(prev_cd, 1, 0) if prev_cd else []
         except SeoulUnavailable:
             return None
-        return bool(candidates(board, alight, len(path_cds) - 1, seg_seconds(line)))
+        return bool(candidates(board, alight, len(path_cds) - 1, seg_seconds(line), nxt=nxt, prev=prev))

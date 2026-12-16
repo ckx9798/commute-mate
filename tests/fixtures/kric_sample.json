@@ -1,0 +1,4592 @@
+{
+"_note": "KRIC 평일 역별 시간표 실데이터(12/16 조회), 06:30~10:00 행만. 공공 데이터",
+"신분당 상현": [
+{
+"trnNo": "SSA06",
+"arvTm": "063040",
+"dptTm": "063104"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "063304",
+"dptTm": "063334"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "063740",
+"dptTm": "063804"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "064234",
+"dptTm": "064304"
+},
+{
+"trnNo": "SSA02",
+"arvTm": "064440",
+"dptTm": "064504"
+},
+{
+"trnNo": "SSA04",
+"arvTm": "065040",
+"dptTm": "065104"
+},
+{
+"trnNo": "GWA05",
+"arvTm": "065434",
+"dptTm": "065504"
+},
+{
+"trnNo": "SSA11",
+"arvTm": "065640",
+"dptTm": "065704"
+},
+{
+"trnNo": "SSA01",
+"arvTm": "070140",
+"dptTm": "070204"
+},
+{
+"trnNo": "GWA03",
+"arvTm": "070634",
+"dptTm": "070704"
+},
+{
+"trnNo": "SSA12",
+"arvTm": "070640",
+"dptTm": "070704"
+},
+{
+"trnNo": "SSA13",
+"arvTm": "071040",
+"dptTm": "071104"
+},
+{
+"trnNo": "SSA05",
+"arvTm": "071740",
+"dptTm": "071804"
+},
+{
+"trnNo": "GWA08",
+"arvTm": "071938",
+"dptTm": "072002"
+},
+{
+"trnNo": "SSA14",
+"arvTm": "072140",
+"dptTm": "072204"
+},
+{
+"trnNo": "SSA03",
+"arvTm": "072640",
+"dptTm": "072704"
+},
+{
+"trnNo": "GWA07",
+"arvTm": "072938",
+"dptTm": "073002"
+},
+{
+"trnNo": "SSA15",
+"arvTm": "073140",
+"dptTm": "073204"
+},
+{
+"trnNo": "SSA08",
+"arvTm": "073640",
+"dptTm": "073704"
+},
+{
+"trnNo": "GWA09",
+"arvTm": "073938",
+"dptTm": "074002"
+},
+{
+"trnNo": "SSA16",
+"arvTm": "074140",
+"dptTm": "074204"
+},
+{
+"trnNo": "SSA07",
+"arvTm": "074640",
+"dptTm": "074704"
+},
+{
+"trnNo": "GWA06",
+"arvTm": "074838",
+"dptTm": "074902"
+},
+{
+"trnNo": "SSA17",
+"arvTm": "075140",
+"dptTm": "075204"
+},
+{
+"trnNo": "GWA10",
+"arvTm": "075538",
+"dptTm": "075602"
+},
+{
+"trnNo": "SSA09",
+"arvTm": "075640",
+"dptTm": "075704"
+},
+{
+"trnNo": "SSA18",
+"arvTm": "080140",
+"dptTm": "080204"
+},
+{
+"trnNo": "GWA02",
+"arvTm": "080238",
+"dptTm": "080302"
+},
+{
+"trnNo": "SSA19",
+"arvTm": "080640",
+"dptTm": "080704"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "080838",
+"dptTm": "080902"
+},
+{
+"trnNo": "SSA06",
+"arvTm": "081140",
+"dptTm": "081204"
+},
+{
+"trnNo": "GWA11",
+"arvTm": "081438",
+"dptTm": "081502"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "081640",
+"dptTm": "081704"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "081938",
+"dptTm": "082002"
+},
+{
+"trnNo": "SSA02",
+"arvTm": "082140",
+"dptTm": "082204"
+},
+{
+"trnNo": "GWA12",
+"arvTm": "082438",
+"dptTm": "082502"
+},
+{
+"trnNo": "SSA04",
+"arvTm": "082640",
+"dptTm": "082704"
+},
+{
+"trnNo": "GWA13",
+"arvTm": "082838",
+"dptTm": "082902"
+},
+{
+"trnNo": "SSA11",
+"arvTm": "083140",
+"dptTm": "083204"
+},
+{
+"trnNo": "GWA27",
+"arvTm": "083200",
+"dptTm": "083224"
+},
+{
+"trnNo": "GWA05",
+"arvTm": "083528",
+"dptTm": "083552"
+},
+{
+"trnNo": "SSA01",
+"arvTm": "083640",
+"dptTm": "083704"
+},
+{
+"trnNo": "GWA14",
+"arvTm": "083938",
+"dptTm": "084002"
+},
+{
+"trnNo": "SSA12",
+"arvTm": "084140",
+"dptTm": "084204"
+},
+{
+"trnNo": "GWA03",
+"arvTm": "084438",
+"dptTm": "084502"
+},
+{
+"trnNo": "SSA13",
+"arvTm": "084540",
+"dptTm": "084604"
+},
+{
+"trnNo": "SSA27",
+"arvTm": "084910",
+"dptTm": "084934"
+},
+{
+"trnNo": "GWA15",
+"arvTm": "084938",
+"dptTm": "085002"
+},
+{
+"trnNo": "SSA05",
+"arvTm": "085220",
+"dptTm": "085244"
+},
+{
+"trnNo": "GWA08",
+"arvTm": "085438",
+"dptTm": "085502"
+},
+{
+"trnNo": "SSA14",
+"arvTm": "085640",
+"dptTm": "085704"
+},
+{
+"trnNo": "GWA16",
+"arvTm": "085938",
+"dptTm": "090002"
+},
+{
+"trnNo": "SSA03",
+"arvTm": "090140",
+"dptTm": "090204"
+},
+{
+"trnNo": "GWA07",
+"arvTm": "090438",
+"dptTm": "090502"
+},
+{
+"trnNo": "SSA15",
+"arvTm": "090640",
+"dptTm": "090704"
+},
+{
+"trnNo": "GWA17",
+"arvTm": "090938",
+"dptTm": "091002"
+},
+{
+"trnNo": "SSA08",
+"arvTm": "091240",
+"dptTm": "091304"
+},
+{
+"trnNo": "GWA09",
+"arvTm": "091438",
+"dptTm": "091502"
+},
+{
+"trnNo": "GWA18",
+"arvTm": "091938",
+"dptTm": "092002"
+},
+{
+"trnNo": "SSA16",
+"arvTm": "091941",
+"dptTm": "092006"
+},
+{
+"trnNo": "GWA19",
+"arvTm": "092438",
+"dptTm": "092502"
+},
+{
+"trnNo": "SSA17",
+"arvTm": "092640",
+"dptTm": "092704"
+},
+{
+"trnNo": "GWA06",
+"arvTm": "092938",
+"dptTm": "093002"
+},
+{
+"trnNo": "SSA09",
+"arvTm": "093140",
+"dptTm": "093204"
+},
+{
+"trnNo": "GWA10",
+"arvTm": "093438",
+"dptTm": "093502"
+},
+{
+"trnNo": "SSA18",
+"arvTm": "093841",
+"dptTm": "093906"
+},
+{
+"trnNo": "GWA02",
+"arvTm": "093938",
+"dptTm": "094002"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "094438",
+"dptTm": "094502"
+},
+{
+"trnNo": "SSA06",
+"arvTm": "094641",
+"dptTm": "094706"
+},
+{
+"trnNo": "GWA11",
+"arvTm": "094938",
+"dptTm": "095002"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "095438",
+"dptTm": "095502"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "095441",
+"dptTm": "095506"
+},
+{
+"trnNo": "GWA12",
+"arvTm": "095938",
+"dptTm": "100002"
+}
+],
+"신분당 성복": [
+{
+"trnNo": "SSA06",
+"arvTm": "063339",
+"dptTm": "063407"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "063928",
+"dptTm": "063958"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "064039",
+"dptTm": "064107"
+},
+{
+"trnNo": "SSA02",
+"arvTm": "064739",
+"dptTm": "064807"
+},
+{
+"trnNo": "GWA05",
+"arvTm": "065128",
+"dptTm": "065158"
+},
+{
+"trnNo": "SSA04",
+"arvTm": "065339",
+"dptTm": "065407"
+},
+{
+"trnNo": "SSA11",
+"arvTm": "065939",
+"dptTm": "070007"
+},
+{
+"trnNo": "GWA03",
+"arvTm": "070328",
+"dptTm": "070358"
+},
+{
+"trnNo": "SSA01",
+"arvTm": "070439",
+"dptTm": "070507"
+},
+{
+"trnNo": "SSA12",
+"arvTm": "070939",
+"dptTm": "071007"
+},
+{
+"trnNo": "SSA13",
+"arvTm": "071339",
+"dptTm": "071407"
+},
+{
+"trnNo": "GWA08",
+"arvTm": "071634",
+"dptTm": "071702"
+},
+{
+"trnNo": "SSA05",
+"arvTm": "072039",
+"dptTm": "072107"
+},
+{
+"trnNo": "SSA14",
+"arvTm": "072439",
+"dptTm": "072507"
+},
+{
+"trnNo": "GWA07",
+"arvTm": "072634",
+"dptTm": "072702"
+},
+{
+"trnNo": "SSA03",
+"arvTm": "072939",
+"dptTm": "073007"
+},
+{
+"trnNo": "SSA15",
+"arvTm": "073439",
+"dptTm": "073507"
+},
+{
+"trnNo": "GWA09",
+"arvTm": "073634",
+"dptTm": "073702"
+},
+{
+"trnNo": "SSA08",
+"arvTm": "073939",
+"dptTm": "074007"
+},
+{
+"trnNo": "SSA16",
+"arvTm": "074439",
+"dptTm": "074507"
+},
+{
+"trnNo": "GWA06",
+"arvTm": "074534",
+"dptTm": "074602"
+},
+{
+"trnNo": "SSA07",
+"arvTm": "074939",
+"dptTm": "075007"
+},
+{
+"trnNo": "GWA10",
+"arvTm": "075234",
+"dptTm": "075302"
+},
+{
+"trnNo": "SSA17",
+"arvTm": "075439",
+"dptTm": "075507"
+},
+{
+"trnNo": "GWA02",
+"arvTm": "075934",
+"dptTm": "080002"
+},
+{
+"trnNo": "SSA09",
+"arvTm": "075939",
+"dptTm": "080007"
+},
+{
+"trnNo": "SSA18",
+"arvTm": "080439",
+"dptTm": "080507"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "080534",
+"dptTm": "080602"
+},
+{
+"trnNo": "SSA19",
+"arvTm": "080939",
+"dptTm": "081007"
+},
+{
+"trnNo": "GWA11",
+"arvTm": "081134",
+"dptTm": "081202"
+},
+{
+"trnNo": "SSA06",
+"arvTm": "081439",
+"dptTm": "081507"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "081634",
+"dptTm": "081702"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "081939",
+"dptTm": "082007"
+},
+{
+"trnNo": "GWA12",
+"arvTm": "082134",
+"dptTm": "082202"
+},
+{
+"trnNo": "SSA02",
+"arvTm": "082439",
+"dptTm": "082507"
+},
+{
+"trnNo": "GWA13",
+"arvTm": "082534",
+"dptTm": "082602"
+},
+{
+"trnNo": "GWA27",
+"arvTm": "082856",
+"dptTm": "082924"
+},
+{
+"trnNo": "SSA04",
+"arvTm": "082939",
+"dptTm": "083007"
+},
+{
+"trnNo": "GWA05",
+"arvTm": "083224",
+"dptTm": "083252"
+},
+{
+"trnNo": "SSA11",
+"arvTm": "083439",
+"dptTm": "083507"
+},
+{
+"trnNo": "GWA14",
+"arvTm": "083634",
+"dptTm": "083702"
+},
+{
+"trnNo": "SSA01",
+"arvTm": "083939",
+"dptTm": "084007"
+},
+{
+"trnNo": "GWA03",
+"arvTm": "084134",
+"dptTm": "084202"
+},
+{
+"trnNo": "SSA12",
+"arvTm": "084439",
+"dptTm": "084507"
+},
+{
+"trnNo": "GWA15",
+"arvTm": "084634",
+"dptTm": "084702"
+},
+{
+"trnNo": "SSA13",
+"arvTm": "084839",
+"dptTm": "084907"
+},
+{
+"trnNo": "GWA08",
+"arvTm": "085134",
+"dptTm": "085202"
+},
+{
+"trnNo": "SSA27",
+"arvTm": "085209",
+"dptTm": "085237"
+},
+{
+"trnNo": "SSA05",
+"arvTm": "085519",
+"dptTm": "085547"
+},
+{
+"trnNo": "GWA16",
+"arvTm": "085634",
+"dptTm": "085702"
+},
+{
+"trnNo": "SSA14",
+"arvTm": "085939",
+"dptTm": "090007"
+},
+{
+"trnNo": "GWA07",
+"arvTm": "090134",
+"dptTm": "090202"
+},
+{
+"trnNo": "SSA03",
+"arvTm": "090439",
+"dptTm": "090507"
+},
+{
+"trnNo": "GWA17",
+"arvTm": "090634",
+"dptTm": "090702"
+},
+{
+"trnNo": "SSA15",
+"arvTm": "090939",
+"dptTm": "091007"
+},
+{
+"trnNo": "GWA09",
+"arvTm": "091134",
+"dptTm": "091202"
+},
+{
+"trnNo": "SSA08",
+"arvTm": "091539",
+"dptTm": "091607"
+},
+{
+"trnNo": "GWA18",
+"arvTm": "091634",
+"dptTm": "091702"
+},
+{
+"trnNo": "GWA19",
+"arvTm": "092134",
+"dptTm": "092202"
+},
+{
+"trnNo": "SSA16",
+"arvTm": "092241",
+"dptTm": "092306"
+},
+{
+"trnNo": "GWA06",
+"arvTm": "092634",
+"dptTm": "092702"
+},
+{
+"trnNo": "SSA17",
+"arvTm": "092939",
+"dptTm": "093007"
+},
+{
+"trnNo": "GWA10",
+"arvTm": "093134",
+"dptTm": "093202"
+},
+{
+"trnNo": "SSA09",
+"arvTm": "093439",
+"dptTm": "093507"
+},
+{
+"trnNo": "GWA02",
+"arvTm": "093634",
+"dptTm": "093702"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "094134",
+"dptTm": "094202"
+},
+{
+"trnNo": "SSA18",
+"arvTm": "094141",
+"dptTm": "094206"
+},
+{
+"trnNo": "GWA11",
+"arvTm": "094634",
+"dptTm": "094702"
+},
+{
+"trnNo": "SSA06",
+"arvTm": "094941",
+"dptTm": "095006"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "095134",
+"dptTm": "095202"
+},
+{
+"trnNo": "GWA12",
+"arvTm": "095634",
+"dptTm": "095702"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "095741",
+"dptTm": "095806"
+}
+],
+"신분당 광교중앙": [
+{
+"trnNo": "SSA10",
+"arvTm": "063431",
+"dptTm": "063455"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "063619",
+"dptTm": "063644"
+},
+{
+"trnNo": "SSA02",
+"arvTm": "064131",
+"dptTm": "064155"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "064549",
+"dptTm": "064614"
+},
+{
+"trnNo": "SSA04",
+"arvTm": "064731",
+"dptTm": "064755"
+},
+{
+"trnNo": "SSA11",
+"arvTm": "065331",
+"dptTm": "065355"
+},
+{
+"trnNo": "GWA05",
+"arvTm": "065749",
+"dptTm": "065814"
+},
+{
+"trnNo": "SSA01",
+"arvTm": "065831",
+"dptTm": "065855"
+},
+{
+"trnNo": "SSA12",
+"arvTm": "070331",
+"dptTm": "070355"
+},
+{
+"trnNo": "SSA13",
+"arvTm": "070731",
+"dptTm": "070755"
+},
+{
+"trnNo": "GWA03",
+"arvTm": "070949",
+"dptTm": "071014"
+},
+{
+"trnNo": "SSA05",
+"arvTm": "071431",
+"dptTm": "071455"
+},
+{
+"trnNo": "SSA14",
+"arvTm": "071831",
+"dptTm": "071855"
+},
+{
+"trnNo": "GWA08",
+"arvTm": "072247",
+"dptTm": "072311"
+},
+{
+"trnNo": "SSA03",
+"arvTm": "072331",
+"dptTm": "072355"
+},
+{
+"trnNo": "SSA15",
+"arvTm": "072831",
+"dptTm": "072855"
+},
+{
+"trnNo": "GWA07",
+"arvTm": "073247",
+"dptTm": "073311"
+},
+{
+"trnNo": "SSA08",
+"arvTm": "073331",
+"dptTm": "073355"
+},
+{
+"trnNo": "SSA16",
+"arvTm": "073831",
+"dptTm": "073855"
+},
+{
+"trnNo": "GWA09",
+"arvTm": "074247",
+"dptTm": "074311"
+},
+{
+"trnNo": "SSA07",
+"arvTm": "074331",
+"dptTm": "074355"
+},
+{
+"trnNo": "SSA17",
+"arvTm": "074831",
+"dptTm": "074855"
+},
+{
+"trnNo": "GWA06",
+"arvTm": "075147",
+"dptTm": "075211"
+},
+{
+"trnNo": "SSA09",
+"arvTm": "075331",
+"dptTm": "075355"
+},
+{
+"trnNo": "SSA18",
+"arvTm": "075831",
+"dptTm": "075855"
+},
+{
+"trnNo": "GWA10",
+"arvTm": "075847",
+"dptTm": "075911"
+},
+{
+"trnNo": "SSA19",
+"arvTm": "080331",
+"dptTm": "080355"
+},
+{
+"trnNo": "GWA02",
+"arvTm": "080547",
+"dptTm": "080611"
+},
+{
+"trnNo": "SSA06",
+"arvTm": "080831",
+"dptTm": "080855"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "081147",
+"dptTm": "081211"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "081331",
+"dptTm": "081355"
+},
+{
+"trnNo": "GWA11",
+"arvTm": "081747",
+"dptTm": "081811"
+},
+{
+"trnNo": "SSA02",
+"arvTm": "081831",
+"dptTm": "081855"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "082247",
+"dptTm": "082311"
+},
+{
+"trnNo": "SSA04",
+"arvTm": "082331",
+"dptTm": "082355"
+},
+{
+"trnNo": "GWA12",
+"arvTm": "082747",
+"dptTm": "082811"
+},
+{
+"trnNo": "SSA11",
+"arvTm": "082831",
+"dptTm": "082855"
+},
+{
+"trnNo": "GWA13",
+"arvTm": "083147",
+"dptTm": "083211"
+},
+{
+"trnNo": "SSA01",
+"arvTm": "083331",
+"dptTm": "083355"
+},
+{
+"trnNo": "GWA27",
+"arvTm": "083509",
+"dptTm": "083533"
+},
+{
+"trnNo": "SSA12",
+"arvTm": "083831",
+"dptTm": "083855"
+},
+{
+"trnNo": "GWA05",
+"arvTm": "083837",
+"dptTm": "083901"
+},
+{
+"trnNo": "SSA13",
+"arvTm": "084231",
+"dptTm": "084255"
+},
+{
+"trnNo": "GWA14",
+"arvTm": "084247",
+"dptTm": "084311"
+},
+{
+"trnNo": "SSA27",
+"arvTm": "084601",
+"dptTm": "084625"
+},
+{
+"trnNo": "GWA03",
+"arvTm": "084747",
+"dptTm": "084811"
+},
+{
+"trnNo": "SSA05",
+"arvTm": "084911",
+"dptTm": "084935"
+},
+{
+"trnNo": "GWA15",
+"arvTm": "085247",
+"dptTm": "085311"
+},
+{
+"trnNo": "SSA14",
+"arvTm": "085331",
+"dptTm": "085355"
+},
+{
+"trnNo": "GWA08",
+"arvTm": "085747",
+"dptTm": "085811"
+},
+{
+"trnNo": "SSA03",
+"arvTm": "085831",
+"dptTm": "085855"
+},
+{
+"trnNo": "GWA16",
+"arvTm": "090247",
+"dptTm": "090311"
+},
+{
+"trnNo": "SSA15",
+"arvTm": "090331",
+"dptTm": "090355"
+},
+{
+"trnNo": "GWA07",
+"arvTm": "090747",
+"dptTm": "090811"
+},
+{
+"trnNo": "SSA08",
+"arvTm": "090931",
+"dptTm": "090955"
+},
+{
+"trnNo": "GWA17",
+"arvTm": "091247",
+"dptTm": "091311"
+},
+{
+"trnNo": "SSA16",
+"arvTm": "091631",
+"dptTm": "091656"
+},
+{
+"trnNo": "GWA09",
+"arvTm": "091747",
+"dptTm": "091811"
+},
+{
+"trnNo": "GWA18",
+"arvTm": "092247",
+"dptTm": "092311"
+},
+{
+"trnNo": "SSA17",
+"arvTm": "092331",
+"dptTm": "092355"
+},
+{
+"trnNo": "GWA19",
+"arvTm": "092747",
+"dptTm": "092811"
+},
+{
+"trnNo": "SSA09",
+"arvTm": "092831",
+"dptTm": "092855"
+},
+{
+"trnNo": "GWA06",
+"arvTm": "093247",
+"dptTm": "093311"
+},
+{
+"trnNo": "SSA18",
+"arvTm": "093531",
+"dptTm": "093556"
+},
+{
+"trnNo": "GWA10",
+"arvTm": "093747",
+"dptTm": "093811"
+},
+{
+"trnNo": "GWA02",
+"arvTm": "094247",
+"dptTm": "094311"
+},
+{
+"trnNo": "SSA06",
+"arvTm": "094331",
+"dptTm": "094356"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "094747",
+"dptTm": "094812"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "095131",
+"dptTm": "095156"
+},
+{
+"trnNo": "GWA11",
+"arvTm": "095247",
+"dptTm": "095311"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "095747",
+"dptTm": "095811"
+},
+{
+"trnNo": "SSA04",
+"arvTm": "095931",
+"dptTm": "095956"
+}
+],
+"신분당 강남": [
+{
+"trnNo": "SSA08",
+"arvTm": "063252",
+"dptTm": "063327"
+},
+{
+"trnNo": "GWA03",
+"arvTm": "063439",
+"dptTm": "063514"
+},
+{
+"trnNo": "SSA07",
+"arvTm": "064412",
+"dptTm": "064447"
+},
+{
+"trnNo": "GWA08",
+"arvTm": "064736",
+"dptTm": "064814"
+},
+{
+"trnNo": "SSA09",
+"arvTm": "065351",
+"dptTm": "065436"
+},
+{
+"trnNo": "GWA07",
+"arvTm": "065736",
+"dptTm": "065814"
+},
+{
+"trnNo": "SSA06",
+"arvTm": "070251",
+"dptTm": "070336"
+},
+{
+"trnNo": "GWA09",
+"arvTm": "070736",
+"dptTm": "070814"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "070951",
+"dptTm": "071036"
+},
+{
+"trnNo": "GWA06",
+"arvTm": "071636",
+"dptTm": "071714"
+},
+{
+"trnNo": "SSA02",
+"arvTm": "071651",
+"dptTm": "071736"
+},
+{
+"trnNo": "SSA04",
+"arvTm": "072251",
+"dptTm": "072336"
+},
+{
+"trnNo": "GWA10",
+"arvTm": "072336",
+"dptTm": "072414"
+},
+{
+"trnNo": "SSA11",
+"arvTm": "072851",
+"dptTm": "072936"
+},
+{
+"trnNo": "GWA02",
+"arvTm": "073036",
+"dptTm": "073114"
+},
+{
+"trnNo": "SSA01",
+"arvTm": "073351",
+"dptTm": "073436"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "073636",
+"dptTm": "073714"
+},
+{
+"trnNo": "SSA12",
+"arvTm": "073851",
+"dptTm": "073936"
+},
+{
+"trnNo": "GWA11",
+"arvTm": "074236",
+"dptTm": "074314"
+},
+{
+"trnNo": "SSA13",
+"arvTm": "074251",
+"dptTm": "074336"
+},
+{
+"trnNo": "SSA27",
+"arvTm": "074605",
+"dptTm": "074650"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "074736",
+"dptTm": "074814"
+},
+{
+"trnNo": "SSA05",
+"arvTm": "074951",
+"dptTm": "075036"
+},
+{
+"trnNo": "GWA12",
+"arvTm": "075236",
+"dptTm": "075314"
+},
+{
+"trnNo": "SSA14",
+"arvTm": "075351",
+"dptTm": "075436"
+},
+{
+"trnNo": "GWA13",
+"arvTm": "075636",
+"dptTm": "075714"
+},
+{
+"trnNo": "SSA03",
+"arvTm": "075851",
+"dptTm": "075936"
+},
+{
+"trnNo": "GWA27",
+"arvTm": "075958",
+"dptTm": "080036"
+},
+{
+"trnNo": "GWA05",
+"arvTm": "080326",
+"dptTm": "080404"
+},
+{
+"trnNo": "SSA15",
+"arvTm": "080351",
+"dptTm": "080436"
+},
+{
+"trnNo": "GWA14",
+"arvTm": "080736",
+"dptTm": "080814"
+},
+{
+"trnNo": "SSA08",
+"arvTm": "080851",
+"dptTm": "080936"
+},
+{
+"trnNo": "GWA03",
+"arvTm": "081236",
+"dptTm": "081314"
+},
+{
+"trnNo": "SSA16",
+"arvTm": "081351",
+"dptTm": "081436"
+},
+{
+"trnNo": "GWA15",
+"arvTm": "081736",
+"dptTm": "081814"
+},
+{
+"trnNo": "SSA07",
+"arvTm": "081851",
+"dptTm": "081936"
+},
+{
+"trnNo": "GWA08",
+"arvTm": "082236",
+"dptTm": "082314"
+},
+{
+"trnNo": "SSA17",
+"arvTm": "082351",
+"dptTm": "082436"
+},
+{
+"trnNo": "GWA16",
+"arvTm": "082736",
+"dptTm": "082814"
+},
+{
+"trnNo": "SSA09",
+"arvTm": "082851",
+"dptTm": "082936"
+},
+{
+"trnNo": "GWA07",
+"arvTm": "083236",
+"dptTm": "083314"
+},
+{
+"trnNo": "SSA18",
+"arvTm": "083351",
+"dptTm": "083436"
+},
+{
+"trnNo": "GWA17",
+"arvTm": "083736",
+"dptTm": "083814"
+},
+{
+"trnNo": "SSA19",
+"arvTm": "083851",
+"dptTm": "083936"
+},
+{
+"trnNo": "GWA09",
+"arvTm": "084236",
+"dptTm": "084314"
+},
+{
+"trnNo": "SSA06",
+"arvTm": "084351",
+"dptTm": "084436"
+},
+{
+"trnNo": "GWA18",
+"arvTm": "084736",
+"dptTm": "084814"
+},
+{
+"trnNo": "SSA10",
+"arvTm": "084851",
+"dptTm": "084936"
+},
+{
+"trnNo": "GWA19",
+"arvTm": "085236",
+"dptTm": "085314"
+},
+{
+"trnNo": "SSA02",
+"arvTm": "085351",
+"dptTm": "085436"
+},
+{
+"trnNo": "GWA06",
+"arvTm": "085736",
+"dptTm": "085814"
+},
+{
+"trnNo": "SSA04",
+"arvTm": "085851",
+"dptTm": "085936"
+},
+{
+"trnNo": "GWA10",
+"arvTm": "090236",
+"dptTm": "090314"
+},
+{
+"trnNo": "SSA11",
+"arvTm": "090351",
+"dptTm": "090436"
+},
+{
+"trnNo": "GWA02",
+"arvTm": "090736",
+"dptTm": "090814"
+},
+{
+"trnNo": "SSA01",
+"arvTm": "090851",
+"dptTm": "090936"
+},
+{
+"trnNo": "GWA04",
+"arvTm": "091236",
+"dptTm": "091314"
+},
+{
+"trnNo": "SSA12",
+"arvTm": "091351",
+"dptTm": "091436"
+},
+{
+"trnNo": "GWA11",
+"arvTm": "091736",
+"dptTm": "091814"
+},
+{
+"trnNo": "SSA13",
+"arvTm": "091751",
+"dptTm": "091836"
+},
+{
+"trnNo": "SSA27",
+"arvTm": "092121",
+"dptTm": "092206"
+},
+{
+"trnNo": "GWA01",
+"arvTm": "092236",
+"dptTm": "092314"
+},
+{
+"trnNo": "SSA05",
+"arvTm": "092431",
+"dptTm": "092516"
+},
+{
+"trnNo": "GWA12",
+"arvTm": "092736",
+"dptTm": "092814"
+},
+{
+"trnNo": "SSA14",
+"arvTm": "092851",
+"dptTm": "092936"
+},
+{
+"trnNo": "GWA13",
+"arvTm": "093136",
+"dptTm": "093214"
+},
+{
+"trnNo": "SSA03",
+"arvTm": "093351",
+"dptTm": "093436"
+},
+{
+"trnNo": "GWA27",
+"arvTm": "093518",
+"dptTm": "093556"
+},
+{
+"trnNo": "GWA05",
+"arvTm": "093806",
+"dptTm": "093844"
+},
+{
+"trnNo": "SSA15",
+"arvTm": "093851",
+"dptTm": "093936"
+},
+{
+"trnNo": "GWA14",
+"arvTm": "094254",
+"dptTm": "094334"
+},
+{
+"trnNo": "SSA08",
+"arvTm": "094451",
+"dptTm": "094536"
+},
+{
+"trnNo": "GWA03",
+"arvTm": "094736",
+"dptTm": "094814"
+},
+{
+"trnNo": "SSA16",
+"arvTm": "095152",
+"dptTm": "095232"
+},
+{
+"trnNo": "GWA15",
+"arvTm": "095236",
+"dptTm": "095314"
+},
+{
+"trnNo": "GWA08",
+"arvTm": "095836",
+"dptTm": "095914"
+},
+{
+"trnNo": "SSA17",
+"arvTm": "095851",
+"dptTm": "095936"
+}
+],
+"수인분당 보정": [
+{
+"trnNo": "K6017",
+"arvTm": "063300",
+"dptTm": "063400"
+},
+{
+"trnNo": "K6026",
+"arvTm": "063400",
+"dptTm": "063500"
+},
+{
+"trnNo": "K6513",
+"arvTm": "063700",
+"dptTm": "063800"
+},
+{
+"trnNo": "K6019",
+"arvTm": "064200",
+"dptTm": "064300"
+},
+{
+"trnNo": "K6500",
+"arvTm": "064500",
+"dptTm": "064600"
+},
+{
+"trnNo": "K6021",
+"arvTm": "064700",
+"dptTm": "064800"
+},
+{
+"trnNo": "K6515",
+"arvTm": "065300",
+"dptTm": "065400"
+},
+{
+"trnNo": "K6300",
+"arvTm": null,
+"dptTm": "065800"
+},
+{
+"trnNo": "K6023",
+"arvTm": "065900",
+"dptTm": "070000"
+},
+{
+"trnNo": "K6034",
+"arvTm": "070200",
+"dptTm": "070300"
+},
+{
+"trnNo": "K6025",
+"arvTm": "070500",
+"dptTm": "070600"
+},
+{
+"trnNo": "K6502",
+"arvTm": "070800",
+"dptTm": "070830"
+},
+{
+"trnNo": "K6517",
+"arvTm": "071000",
+"dptTm": "071100"
+},
+{
+"trnNo": "K6027",
+"arvTm": "071500",
+"dptTm": "071600"
+},
+{
+"trnNo": "K6040",
+"arvTm": "071900",
+"dptTm": "072000"
+},
+{
+"trnNo": "K6029",
+"arvTm": "072000",
+"dptTm": "072100"
+},
+{
+"trnNo": "K6519",
+"arvTm": "072500",
+"dptTm": "072600"
+},
+{
+"trnNo": "K6302",
+"arvTm": null,
+"dptTm": "072800"
+},
+{
+"trnNo": "K6046",
+"arvTm": "073300",
+"dptTm": "073400"
+},
+{
+"trnNo": "K6521",
+"arvTm": "073400",
+"dptTm": "073500"
+},
+{
+"trnNo": "K6504",
+"arvTm": "073830",
+"dptTm": "073900"
+},
+{
+"trnNo": "K6301",
+"arvTm": null,
+"dptTm": "074030"
+},
+{
+"trnNo": "K6304",
+"arvTm": null,
+"dptTm": "074300"
+},
+{
+"trnNo": "K6031",
+"arvTm": "074700",
+"dptTm": "074800"
+},
+{
+"trnNo": "K6050",
+"arvTm": "074800",
+"dptTm": "074900"
+},
+{
+"trnNo": "K6506",
+"arvTm": "075330",
+"dptTm": "075430"
+},
+{
+"trnNo": "K6523",
+"arvTm": "075600",
+"dptTm": "075700"
+},
+{
+"trnNo": "K6306",
+"arvTm": null,
+"dptTm": "080000"
+},
+{
+"trnNo": "K6052",
+"arvTm": "080400",
+"dptTm": "080430"
+},
+{
+"trnNo": "K6525",
+"arvTm": "080400",
+"dptTm": "080500"
+},
+{
+"trnNo": "K6303",
+"arvTm": null,
+"dptTm": "081030"
+},
+{
+"trnNo": "K6508",
+"arvTm": "081030",
+"dptTm": "081130"
+},
+{
+"trnNo": "K6054",
+"arvTm": "081500",
+"dptTm": "081600"
+},
+{
+"trnNo": "K6033",
+"arvTm": "081800",
+"dptTm": "081900"
+},
+{
+"trnNo": "K6056",
+"arvTm": "082000",
+"dptTm": "082100"
+},
+{
+"trnNo": "K6510",
+"arvTm": "082530",
+"dptTm": "082630"
+},
+{
+"trnNo": "K6527",
+"arvTm": "082600",
+"dptTm": "082700"
+},
+{
+"trnNo": "K6035",
+"arvTm": "083100",
+"dptTm": "083200"
+},
+{
+"trnNo": "K6308",
+"arvTm": null,
+"dptTm": "083200"
+},
+{
+"trnNo": "K6037",
+"arvTm": "083600",
+"dptTm": "083700"
+},
+{
+"trnNo": "K6058",
+"arvTm": "083600",
+"dptTm": "083700"
+},
+{
+"trnNo": "K6512",
+"arvTm": "084230",
+"dptTm": "084330"
+},
+{
+"trnNo": "K6529",
+"arvTm": "084700",
+"dptTm": "084900"
+},
+{
+"trnNo": "K6060",
+"arvTm": "084800",
+"dptTm": "084900"
+},
+{
+"trnNo": "K6514",
+"arvTm": "085330",
+"dptTm": "085430"
+},
+{
+"trnNo": "K6043",
+"arvTm": "085600",
+"dptTm": "085700"
+},
+{
+"trnNo": "K6062",
+"arvTm": "090100",
+"dptTm": "090200"
+},
+{
+"trnNo": "K6047",
+"arvTm": "090300",
+"dptTm": "090400"
+},
+{
+"trnNo": "K6516",
+"arvTm": "090730",
+"dptTm": "090830"
+},
+{
+"trnNo": "K6531",
+"arvTm": "091500",
+"dptTm": "091600"
+},
+{
+"trnNo": "K6064",
+"arvTm": "091600",
+"dptTm": "091700"
+},
+{
+"trnNo": "K6518",
+"arvTm": "092430",
+"dptTm": "092530"
+},
+{
+"trnNo": "K6533",
+"arvTm": "092700",
+"dptTm": "092800"
+},
+{
+"trnNo": "K6066",
+"arvTm": "093200",
+"dptTm": "093300"
+},
+{
+"trnNo": "K6520",
+"arvTm": "093930",
+"dptTm": "094030"
+},
+{
+"trnNo": "K6063",
+"arvTm": "094100",
+"dptTm": "094200"
+},
+{
+"trnNo": "K6068",
+"arvTm": "094800",
+"dptTm": "094900"
+},
+{
+"trnNo": "K6522",
+"arvTm": "095530",
+"dptTm": "095630"
+},
+{
+"trnNo": "K6535",
+"arvTm": "095700",
+"dptTm": "095800"
+},
+{
+"trnNo": "K6070",
+"arvTm": "100000",
+"dptTm": "100100"
+}
+],
+"수인분당 죽전": [
+{
+"trnNo": "K6017",
+"arvTm": null,
+"dptTm": "063100"
+},
+{
+"trnNo": "K6024",
+"arvTm": null,
+"dptTm": "063300"
+},
+{
+"trnNo": "K6513",
+"arvTm": "063430",
+"dptTm": "063500"
+},
+{
+"trnNo": "K6026",
+"arvTm": "063700",
+"dptTm": "063730"
+},
+{
+"trnNo": "K6019",
+"arvTm": null,
+"dptTm": "064000"
+},
+{
+"trnNo": "K6028",
+"arvTm": null,
+"dptTm": "064100"
+},
+{
+"trnNo": "K6021",
+"arvTm": "064430",
+"dptTm": "064500"
+},
+{
+"trnNo": "K6030",
+"arvTm": null,
+"dptTm": "064500"
+},
+{
+"trnNo": "K6500",
+"arvTm": "064800",
+"dptTm": "064830"
+},
+{
+"trnNo": "K6515",
+"arvTm": null,
+"dptTm": "065100"
+},
+{
+"trnNo": "K6032",
+"arvTm": null,
+"dptTm": "065400"
+},
+{
+"trnNo": "K6023",
+"arvTm": "065630",
+"dptTm": "065700"
+},
+{
+"trnNo": "K6300",
+"arvTm": "065930",
+"dptTm": "070000"
+},
+{
+"trnNo": "K6025",
+"arvTm": null,
+"dptTm": "070300"
+},
+{
+"trnNo": "K6034",
+"arvTm": "070500",
+"dptTm": "070530"
+},
+{
+"trnNo": "K6517",
+"arvTm": "070730",
+"dptTm": "070800"
+},
+{
+"trnNo": "K6502",
+"arvTm": "071030",
+"dptTm": "071100"
+},
+{
+"trnNo": "K6027",
+"arvTm": null,
+"dptTm": "071300"
+},
+{
+"trnNo": "K6036",
+"arvTm": null,
+"dptTm": "071500"
+},
+{
+"trnNo": "K6029",
+"arvTm": null,
+"dptTm": "071800"
+},
+{
+"trnNo": "K6038",
+"arvTm": null,
+"dptTm": "071900"
+},
+{
+"trnNo": "K6040",
+"arvTm": "072200",
+"dptTm": "072230"
+},
+{
+"trnNo": "K6519",
+"arvTm": "072230",
+"dptTm": "072300"
+},
+{
+"trnNo": "K6042",
+"arvTm": null,
+"dptTm": "072600"
+},
+{
+"trnNo": "K6302",
+"arvTm": "072930",
+"dptTm": "073000"
+},
+{
+"trnNo": "K6521",
+"arvTm": "073130",
+"dptTm": "073200"
+},
+{
+"trnNo": "K6044",
+"arvTm": null,
+"dptTm": "073300"
+},
+{
+"trnNo": "K6046",
+"arvTm": "073600",
+"dptTm": "073630"
+},
+{
+"trnNo": "K6301",
+"arvTm": "073830",
+"dptTm": "073900"
+},
+{
+"trnNo": "K6504",
+"arvTm": "074100",
+"dptTm": "074130"
+},
+{
+"trnNo": "K6031",
+"arvTm": "074430",
+"dptTm": "074500"
+},
+{
+"trnNo": "K6304",
+"arvTm": "074430",
+"dptTm": "074500"
+},
+{
+"trnNo": "K6048",
+"arvTm": null,
+"dptTm": "074800"
+},
+{
+"trnNo": "K6050",
+"arvTm": "075100",
+"dptTm": "075130"
+},
+{
+"trnNo": "K6523",
+"arvTm": "075330",
+"dptTm": "075400"
+},
+{
+"trnNo": "K6506",
+"arvTm": "075630",
+"dptTm": "075700"
+},
+{
+"trnNo": "K6306",
+"arvTm": "080130",
+"dptTm": "080200"
+},
+{
+"trnNo": "K6525",
+"arvTm": "080130",
+"dptTm": "080200"
+},
+{
+"trnNo": "K6052",
+"arvTm": "080630",
+"dptTm": "080700"
+},
+{
+"trnNo": "K6303",
+"arvTm": "080830",
+"dptTm": "080900"
+},
+{
+"trnNo": "K6508",
+"arvTm": "081330",
+"dptTm": "081400"
+},
+{
+"trnNo": "K6033",
+"arvTm": "081530",
+"dptTm": "081600"
+},
+{
+"trnNo": "K6054",
+"arvTm": "081800",
+"dptTm": "081830"
+},
+{
+"trnNo": "K6056",
+"arvTm": "082300",
+"dptTm": "082330"
+},
+{
+"trnNo": "K6527",
+"arvTm": "082330",
+"dptTm": "082400"
+},
+{
+"trnNo": "K6035",
+"arvTm": "082830",
+"dptTm": "082900"
+},
+{
+"trnNo": "K6510",
+"arvTm": "082830",
+"dptTm": "082900"
+},
+{
+"trnNo": "K6037",
+"arvTm": "083330",
+"dptTm": "083400"
+},
+{
+"trnNo": "K6308",
+"arvTm": "083330",
+"dptTm": "083400"
+},
+{
+"trnNo": "K6039",
+"arvTm": "083830",
+"dptTm": null
+},
+{
+"trnNo": "K6058",
+"arvTm": "083900",
+"dptTm": "083930"
+},
+{
+"trnNo": "K6529",
+"arvTm": "084430",
+"dptTm": "084500"
+},
+{
+"trnNo": "K6512",
+"arvTm": "084530",
+"dptTm": "084600"
+},
+{
+"trnNo": "K6041",
+"arvTm": "084930",
+"dptTm": null
+},
+{
+"trnNo": "K6060",
+"arvTm": "085100",
+"dptTm": "085130"
+},
+{
+"trnNo": "K6043",
+"arvTm": "085330",
+"dptTm": "085400"
+},
+{
+"trnNo": "K6514",
+"arvTm": "085630",
+"dptTm": "085700"
+},
+{
+"trnNo": "K6045",
+"arvTm": "085730",
+"dptTm": null
+},
+{
+"trnNo": "K6047",
+"arvTm": "090030",
+"dptTm": "090100"
+},
+{
+"trnNo": "K6062",
+"arvTm": "090400",
+"dptTm": "090430"
+},
+{
+"trnNo": "K6049",
+"arvTm": "090430",
+"dptTm": null
+},
+{
+"trnNo": "K6051",
+"arvTm": "090830",
+"dptTm": null
+},
+{
+"trnNo": "K6516",
+"arvTm": "091030",
+"dptTm": "091100"
+},
+{
+"trnNo": "K6531",
+"arvTm": "091230",
+"dptTm": "091300"
+},
+{
+"trnNo": "K6053",
+"arvTm": "091630",
+"dptTm": null
+},
+{
+"trnNo": "K6064",
+"arvTm": "091900",
+"dptTm": "091930"
+},
+{
+"trnNo": "K6055",
+"arvTm": "092030",
+"dptTm": null
+},
+{
+"trnNo": "K6533",
+"arvTm": "092430",
+"dptTm": "092500"
+},
+{
+"trnNo": "K6518",
+"arvTm": "092730",
+"dptTm": "092800"
+},
+{
+"trnNo": "K6057",
+"arvTm": "092830",
+"dptTm": null
+},
+{
+"trnNo": "K6059",
+"arvTm": "093130",
+"dptTm": null
+},
+{
+"trnNo": "K6066",
+"arvTm": "093500",
+"dptTm": "093530"
+},
+{
+"trnNo": "K6061",
+"arvTm": "093530",
+"dptTm": null
+},
+{
+"trnNo": "K6063",
+"arvTm": "093830",
+"dptTm": "093900"
+},
+{
+"trnNo": "K6065",
+"arvTm": "094230",
+"dptTm": null
+},
+{
+"trnNo": "K6520",
+"arvTm": "094230",
+"dptTm": "094300"
+},
+{
+"trnNo": "K6067",
+"arvTm": "094630",
+"dptTm": null
+},
+{
+"trnNo": "K6069",
+"arvTm": "095030",
+"dptTm": null
+},
+{
+"trnNo": "K6068",
+"arvTm": "095100",
+"dptTm": "095130"
+},
+{
+"trnNo": "K6535",
+"arvTm": "095430",
+"dptTm": "095500"
+},
+{
+"trnNo": "K6522",
+"arvTm": "095830",
+"dptTm": "095900"
+},
+{
+"trnNo": "K6071",
+"arvTm": "095930",
+"dptTm": null
+}
+],
+"수인분당 구성": [
+{
+"trnNo": "K6026",
+"arvTm": "063130",
+"dptTm": "063200"
+},
+{
+"trnNo": "K6017",
+"arvTm": "063600",
+"dptTm": "063630"
+},
+{
+"trnNo": "K6513",
+"arvTm": "064000",
+"dptTm": "064030"
+},
+{
+"trnNo": "K6500",
+"arvTm": "064230",
+"dptTm": "064300"
+},
+{
+"trnNo": "K6019",
+"arvTm": "064500",
+"dptTm": "064530"
+},
+{
+"trnNo": "K6021",
+"arvTm": "065000",
+"dptTm": "065030"
+},
+{
+"trnNo": "K6515",
+"arvTm": "065600",
+"dptTm": "065630"
+},
+{
+"trnNo": "K6300",
+"arvTm": null,
+"dptTm": "065700"
+},
+{
+"trnNo": "K6034",
+"arvTm": "065930",
+"dptTm": "070000"
+},
+{
+"trnNo": "K6023",
+"arvTm": "070200",
+"dptTm": "070230"
+},
+{
+"trnNo": "K6502",
+"arvTm": "070530",
+"dptTm": "070600"
+},
+{
+"trnNo": "K6025",
+"arvTm": "070800",
+"dptTm": "070830"
+},
+{
+"trnNo": "K6517",
+"arvTm": "071300",
+"dptTm": "071330"
+},
+{
+"trnNo": "K6040",
+"arvTm": "071630",
+"dptTm": "071700"
+},
+{
+"trnNo": "K6027",
+"arvTm": "071800",
+"dptTm": "071830"
+},
+{
+"trnNo": "K6029",
+"arvTm": "072300",
+"dptTm": "072330"
+},
+{
+"trnNo": "K6302",
+"arvTm": null,
+"dptTm": "072700"
+},
+{
+"trnNo": "K6519",
+"arvTm": "072800",
+"dptTm": "072830"
+},
+{
+"trnNo": "K6046",
+"arvTm": "073030",
+"dptTm": "073100"
+},
+{
+"trnNo": "K6504",
+"arvTm": "073600",
+"dptTm": "073630"
+},
+{
+"trnNo": "K6521",
+"arvTm": "073700",
+"dptTm": "073730"
+},
+{
+"trnNo": "K6301",
+"arvTm": null,
+"dptTm": "074200"
+},
+{
+"trnNo": "K6304",
+"arvTm": null,
+"dptTm": "074200"
+},
+{
+"trnNo": "K6050",
+"arvTm": "074530",
+"dptTm": "074600"
+},
+{
+"trnNo": "K6031",
+"arvTm": "075000",
+"dptTm": "075030"
+},
+{
+"trnNo": "K6506",
+"arvTm": "075100",
+"dptTm": "075130"
+},
+{
+"trnNo": "K6306",
+"arvTm": null,
+"dptTm": "075900"
+},
+{
+"trnNo": "K6523",
+"arvTm": "075900",
+"dptTm": "075930"
+},
+{
+"trnNo": "K6052",
+"arvTm": "080130",
+"dptTm": "080200"
+},
+{
+"trnNo": "K6525",
+"arvTm": "080700",
+"dptTm": "080730"
+},
+{
+"trnNo": "K6508",
+"arvTm": "080800",
+"dptTm": "080830"
+},
+{
+"trnNo": "K6303",
+"arvTm": null,
+"dptTm": "081200"
+},
+{
+"trnNo": "K6054",
+"arvTm": "081230",
+"dptTm": "081300"
+},
+{
+"trnNo": "K6056",
+"arvTm": "081730",
+"dptTm": "081800"
+},
+{
+"trnNo": "K6033",
+"arvTm": "082100",
+"dptTm": "082130"
+},
+{
+"trnNo": "K6510",
+"arvTm": "082300",
+"dptTm": "082330"
+},
+{
+"trnNo": "K6527",
+"arvTm": "082900",
+"dptTm": "082930"
+},
+{
+"trnNo": "K6308",
+"arvTm": null,
+"dptTm": "083100"
+},
+{
+"trnNo": "K6058",
+"arvTm": "083330",
+"dptTm": "083400"
+},
+{
+"trnNo": "K6035",
+"arvTm": "083400",
+"dptTm": "083430"
+},
+{
+"trnNo": "K6037",
+"arvTm": "083900",
+"dptTm": "083930"
+},
+{
+"trnNo": "K6512",
+"arvTm": "084000",
+"dptTm": "084030"
+},
+{
+"trnNo": "K6060",
+"arvTm": "084530",
+"dptTm": "084600"
+},
+{
+"trnNo": "K6514",
+"arvTm": "085100",
+"dptTm": "085130"
+},
+{
+"trnNo": "K6529",
+"arvTm": "085100",
+"dptTm": "085130"
+},
+{
+"trnNo": "K6062",
+"arvTm": "085830",
+"dptTm": "085900"
+},
+{
+"trnNo": "K6043",
+"arvTm": "085900",
+"dptTm": "085930"
+},
+{
+"trnNo": "K6516",
+"arvTm": "090500",
+"dptTm": "090530"
+},
+{
+"trnNo": "K6047",
+"arvTm": "090600",
+"dptTm": "090630"
+},
+{
+"trnNo": "K6064",
+"arvTm": "091330",
+"dptTm": "091400"
+},
+{
+"trnNo": "K6531",
+"arvTm": "091800",
+"dptTm": "091830"
+},
+{
+"trnNo": "K6518",
+"arvTm": "092200",
+"dptTm": "092230"
+},
+{
+"trnNo": "K6066",
+"arvTm": "092930",
+"dptTm": "093000"
+},
+{
+"trnNo": "K6533",
+"arvTm": "093000",
+"dptTm": "093030"
+},
+{
+"trnNo": "K6520",
+"arvTm": "093700",
+"dptTm": "093730"
+},
+{
+"trnNo": "K6063",
+"arvTm": "094400",
+"dptTm": "094430"
+},
+{
+"trnNo": "K6068",
+"arvTm": "094530",
+"dptTm": "094600"
+},
+{
+"trnNo": "K6522",
+"arvTm": "095300",
+"dptTm": "095330"
+},
+{
+"trnNo": "K6070",
+"arvTm": "095730",
+"dptTm": "095800"
+},
+{
+"trnNo": "K6535",
+"arvTm": "100000",
+"dptTm": "100030"
+}
+],
+"수인분당 선릉": [
+{
+"trnNo": "K6010",
+"arvTm": "063000",
+"dptTm": "063030"
+},
+{
+"trnNo": "K6012",
+"arvTm": "063830",
+"dptTm": "063900"
+},
+{
+"trnNo": "K6519",
+"arvTm": "063900",
+"dptTm": "063930"
+},
+{
+"trnNo": "K6014",
+"arvTm": "064600",
+"dptTm": "064630"
+},
+{
+"trnNo": "K6521",
+"arvTm": "064800",
+"dptTm": "064830"
+},
+{
+"trnNo": "K6016",
+"arvTm": "065200",
+"dptTm": "065230"
+},
+{
+"trnNo": "K6301",
+"arvTm": "065500",
+"dptTm": "065530"
+},
+{
+"trnNo": "K6018",
+"arvTm": "065830",
+"dptTm": "065900"
+},
+{
+"trnNo": "K6031",
+"arvTm": "070100",
+"dptTm": "070130"
+},
+{
+"trnNo": "K6020",
+"arvTm": "070500",
+"dptTm": "070530"
+},
+{
+"trnNo": "K6523",
+"arvTm": "071000",
+"dptTm": "071030"
+},
+{
+"trnNo": "K6022",
+"arvTm": "071130",
+"dptTm": "071200"
+},
+{
+"trnNo": "K6024",
+"arvTm": "071600",
+"dptTm": "071630"
+},
+{
+"trnNo": "K6525",
+"arvTm": "071800",
+"dptTm": "071830"
+},
+{
+"trnNo": "K6026",
+"arvTm": "072030",
+"dptTm": "072100"
+},
+{
+"trnNo": "K6028",
+"arvTm": "072400",
+"dptTm": "072430"
+},
+{
+"trnNo": "K6303",
+"arvTm": "072500",
+"dptTm": "072530"
+},
+{
+"trnNo": "K6030",
+"arvTm": "072800",
+"dptTm": "072830"
+},
+{
+"trnNo": "K6500",
+"arvTm": "073130",
+"dptTm": "073200"
+},
+{
+"trnNo": "K6033",
+"arvTm": "073200",
+"dptTm": "073230"
+},
+{
+"trnNo": "K6032",
+"arvTm": "073700",
+"dptTm": "073730"
+},
+{
+"trnNo": "K6527",
+"arvTm": "074000",
+"dptTm": "074030"
+},
+{
+"trnNo": "K6300",
+"arvTm": "074300",
+"dptTm": "074330"
+},
+{
+"trnNo": "K6035",
+"arvTm": "074500",
+"dptTm": "074530"
+},
+{
+"trnNo": "K6034",
+"arvTm": "074830",
+"dptTm": "074900"
+},
+{
+"trnNo": "K6037",
+"arvTm": "075000",
+"dptTm": "075030"
+},
+{
+"trnNo": "K6502",
+"arvTm": "075400",
+"dptTm": "075430"
+},
+{
+"trnNo": "K6039",
+"arvTm": "075500",
+"dptTm": "075530"
+},
+{
+"trnNo": "K6036",
+"arvTm": "075800",
+"dptTm": "075830"
+},
+{
+"trnNo": "K6529",
+"arvTm": "080100",
+"dptTm": "080130"
+},
+{
+"trnNo": "K6038",
+"arvTm": "080200",
+"dptTm": "080230"
+},
+{
+"trnNo": "K6040",
+"arvTm": "080530",
+"dptTm": "080600"
+},
+{
+"trnNo": "K6041",
+"arvTm": "080600",
+"dptTm": "080630"
+},
+{
+"trnNo": "K6042",
+"arvTm": "080900",
+"dptTm": "080930"
+},
+{
+"trnNo": "K6043",
+"arvTm": "081000",
+"dptTm": "081030"
+},
+{
+"trnNo": "K6302",
+"arvTm": "081300",
+"dptTm": "081330"
+},
+{
+"trnNo": "K6045",
+"arvTm": "081400",
+"dptTm": "081430"
+},
+{
+"trnNo": "K6044",
+"arvTm": "081600",
+"dptTm": "081630"
+},
+{
+"trnNo": "K6047",
+"arvTm": "081700",
+"dptTm": "081730"
+},
+{
+"trnNo": "K6046",
+"arvTm": "081930",
+"dptTm": "082000"
+},
+{
+"trnNo": "K6049",
+"arvTm": "082100",
+"dptTm": "082130"
+},
+{
+"trnNo": "K6504",
+"arvTm": "082430",
+"dptTm": "082500"
+},
+{
+"trnNo": "K6051",
+"arvTm": "082500",
+"dptTm": "082530"
+},
+{
+"trnNo": "K6304",
+"arvTm": "082800",
+"dptTm": "082830"
+},
+{
+"trnNo": "K6531",
+"arvTm": "082900",
+"dptTm": "082930"
+},
+{
+"trnNo": "K6048",
+"arvTm": "083100",
+"dptTm": "083130"
+},
+{
+"trnNo": "K6053",
+"arvTm": "083300",
+"dptTm": "083330"
+},
+{
+"trnNo": "K6050",
+"arvTm": "083430",
+"dptTm": "083500"
+},
+{
+"trnNo": "K6055",
+"arvTm": "083700",
+"dptTm": "083730"
+},
+{
+"trnNo": "K6506",
+"arvTm": "084000",
+"dptTm": "084030"
+},
+{
+"trnNo": "K6533",
+"arvTm": "084100",
+"dptTm": "084130"
+},
+{
+"trnNo": "K6057",
+"arvTm": "084500",
+"dptTm": "084530"
+},
+{
+"trnNo": "K6306",
+"arvTm": "084500",
+"dptTm": "084530"
+},
+{
+"trnNo": "K6059",
+"arvTm": "084800",
+"dptTm": "084830"
+},
+{
+"trnNo": "K6052",
+"arvTm": "085000",
+"dptTm": "085030"
+},
+{
+"trnNo": "K6061",
+"arvTm": "085200",
+"dptTm": "085230"
+},
+{
+"trnNo": "K6063",
+"arvTm": "085500",
+"dptTm": "085530"
+},
+{
+"trnNo": "K6508",
+"arvTm": "085700",
+"dptTm": "085730"
+},
+{
+"trnNo": "K6065",
+"arvTm": "085900",
+"dptTm": "085930"
+},
+{
+"trnNo": "K6054",
+"arvTm": "090130",
+"dptTm": "090200"
+},
+{
+"trnNo": "K6067",
+"arvTm": "090300",
+"dptTm": "090330"
+},
+{
+"trnNo": "K6056",
+"arvTm": "090630",
+"dptTm": "090700"
+},
+{
+"trnNo": "K6069",
+"arvTm": "090700",
+"dptTm": "090730"
+},
+{
+"trnNo": "K6535",
+"arvTm": "091100",
+"dptTm": "091130"
+},
+{
+"trnNo": "K6510",
+"arvTm": "091200",
+"dptTm": "091230"
+},
+{
+"trnNo": "K6071",
+"arvTm": "091600",
+"dptTm": "091630"
+},
+{
+"trnNo": "K6308",
+"arvTm": "091700",
+"dptTm": "091730"
+},
+{
+"trnNo": "K6073",
+"arvTm": "092200",
+"dptTm": "092230"
+},
+{
+"trnNo": "K6058",
+"arvTm": "092230",
+"dptTm": "092300"
+},
+{
+"trnNo": "K6075",
+"arvTm": "092800",
+"dptTm": "092830"
+},
+{
+"trnNo": "K6512",
+"arvTm": "092900",
+"dptTm": "092930"
+},
+{
+"trnNo": "K6077",
+"arvTm": "093400",
+"dptTm": "093430"
+},
+{
+"trnNo": "K6060",
+"arvTm": "093430",
+"dptTm": "093500"
+},
+{
+"trnNo": "K6514",
+"arvTm": "094000",
+"dptTm": "094030"
+},
+{
+"trnNo": "K6079",
+"arvTm": "094100",
+"dptTm": "094130"
+},
+{
+"trnNo": "K6062",
+"arvTm": "094730",
+"dptTm": "094800"
+},
+{
+"trnNo": "K6081",
+"arvTm": "094900",
+"dptTm": "094930"
+},
+{
+"trnNo": "K6516",
+"arvTm": "095400",
+"dptTm": "095430"
+},
+{
+"trnNo": "K6539",
+"arvTm": "095700",
+"dptTm": "095730"
+}
+],
+"공항 검암": [
+{
+"trnNo": "A2018",
+"arvTm": "063030",
+"dptTm": "063100"
+},
+{
+"trnNo": "A2007",
+"arvTm": "063630",
+"dptTm": "063700"
+},
+{
+"trnNo": "A2020",
+"arvTm": "063630",
+"dptTm": "063700"
+},
+{
+"trnNo": "A2022",
+"arvTm": "064300",
+"dptTm": "064330"
+},
+{
+"trnNo": "A2009",
+"arvTm": "064600",
+"dptTm": "064630"
+},
+{
+"trnNo": "A2024",
+"arvTm": "064900",
+"dptTm": "064930"
+},
+{
+"trnNo": "A2026",
+"arvTm": "065430",
+"dptTm": "065630"
+},
+{
+"trnNo": "A1006",
+"arvTm": null,
+"dptTm": "065550"
+},
+{
+"trnNo": "A2011",
+"arvTm": "065800",
+"dptTm": "065830"
+},
+{
+"trnNo": "A2028",
+"arvTm": "070030",
+"dptTm": "070100"
+},
+{
+"trnNo": "A2030",
+"arvTm": "070530",
+"dptTm": "070600"
+},
+{
+"trnNo": "A2013",
+"arvTm": "070830",
+"dptTm": "071030"
+},
+{
+"trnNo": "A1003",
+"arvTm": null,
+"dptTm": "070950"
+},
+{
+"trnNo": "A2032",
+"arvTm": "071000",
+"dptTm": "071030"
+},
+{
+"trnNo": "A2034",
+"arvTm": "071400",
+"dptTm": "071430"
+},
+{
+"trnNo": "A2015",
+"arvTm": "071700",
+"dptTm": "071730"
+},
+{
+"trnNo": "A2036",
+"arvTm": "071830",
+"dptTm": "071900"
+},
+{
+"trnNo": "A3001",
+"arvTm": "072230",
+"dptTm": null
+},
+{
+"trnNo": "A2038",
+"arvTm": "072330",
+"dptTm": "072400"
+},
+{
+"trnNo": "A2017",
+"arvTm": "072830",
+"dptTm": "072900"
+},
+{
+"trnNo": "A2040",
+"arvTm": "072930",
+"dptTm": "073130"
+},
+{
+"trnNo": "A1008",
+"arvTm": null,
+"dptTm": "073050"
+},
+{
+"trnNo": "A2042",
+"arvTm": "073430",
+"dptTm": "073500"
+},
+{
+"trnNo": "A3003",
+"arvTm": "073500",
+"dptTm": null
+},
+{
+"trnNo": "A3004",
+"arvTm": null,
+"dptTm": "073830"
+},
+{
+"trnNo": "A2019",
+"arvTm": "074000",
+"dptTm": "074030"
+},
+{
+"trnNo": "A2044",
+"arvTm": "074100",
+"dptTm": "074130"
+},
+{
+"trnNo": "A3005",
+"arvTm": "074400",
+"dptTm": null
+},
+{
+"trnNo": "A1005",
+"arvTm": null,
+"dptTm": "074450"
+},
+{
+"trnNo": "A3006",
+"arvTm": null,
+"dptTm": "074500"
+},
+{
+"trnNo": "A2046",
+"arvTm": "074800",
+"dptTm": "074830"
+},
+{
+"trnNo": "A2021",
+"arvTm": "075200",
+"dptTm": "075230"
+},
+{
+"trnNo": "A3008",
+"arvTm": null,
+"dptTm": "075200"
+},
+{
+"trnNo": "A2048",
+"arvTm": "075500",
+"dptTm": "075530"
+},
+{
+"trnNo": "A3007",
+"arvTm": "075700",
+"dptTm": null
+},
+{
+"trnNo": "A2050",
+"arvTm": "075900",
+"dptTm": "075930"
+},
+{
+"trnNo": "A2023",
+"arvTm": "080200",
+"dptTm": "080230"
+},
+{
+"trnNo": "A3010",
+"arvTm": null,
+"dptTm": "080300"
+},
+{
+"trnNo": "A2052",
+"arvTm": "080700",
+"dptTm": "080730"
+},
+{
+"trnNo": "A3009",
+"arvTm": "080700",
+"dptTm": null
+},
+{
+"trnNo": "A2054",
+"arvTm": "081130",
+"dptTm": "081200"
+},
+{
+"trnNo": "A2025",
+"arvTm": "081200",
+"dptTm": "081230"
+},
+{
+"trnNo": "A3012",
+"arvTm": null,
+"dptTm": "081630"
+},
+{
+"trnNo": "A3011",
+"arvTm": "081730",
+"dptTm": null
+},
+{
+"trnNo": "A2056",
+"arvTm": "082000",
+"dptTm": "082030"
+},
+{
+"trnNo": "A2027",
+"arvTm": "082200",
+"dptTm": "082230"
+},
+{
+"trnNo": "A3014",
+"arvTm": null,
+"dptTm": "082430"
+},
+{
+"trnNo": "A3013",
+"arvTm": "082600",
+"dptTm": null
+},
+{
+"trnNo": "A2058",
+"arvTm": "082830",
+"dptTm": "082900"
+},
+{
+"trnNo": "A2029",
+"arvTm": "083000",
+"dptTm": "083200"
+},
+{
+"trnNo": "A1007",
+"arvTm": null,
+"dptTm": "083050"
+},
+{
+"trnNo": "A1010",
+"arvTm": null,
+"dptTm": "083550"
+},
+{
+"trnNo": "A3016",
+"arvTm": null,
+"dptTm": "083630"
+},
+{
+"trnNo": "A3015",
+"arvTm": "083800",
+"dptTm": null
+},
+{
+"trnNo": "A2060",
+"arvTm": "084030",
+"dptTm": "084100"
+},
+{
+"trnNo": "A2031",
+"arvTm": "084230",
+"dptTm": "084300"
+},
+{
+"trnNo": "A3018",
+"arvTm": null,
+"dptTm": "084530"
+},
+{
+"trnNo": "A2033",
+"arvTm": "084730",
+"dptTm": "084800"
+},
+{
+"trnNo": "A2062",
+"arvTm": "085000",
+"dptTm": "085030"
+},
+{
+"trnNo": "A3017",
+"arvTm": "085100",
+"dptTm": null
+},
+{
+"trnNo": "A2035",
+"arvTm": "085500",
+"dptTm": "085530"
+},
+{
+"trnNo": "A3020",
+"arvTm": null,
+"dptTm": "085700"
+},
+{
+"trnNo": "A3019",
+"arvTm": "085800",
+"dptTm": null
+},
+{
+"trnNo": "A2037",
+"arvTm": "090100",
+"dptTm": "090130"
+},
+{
+"trnNo": "A2064",
+"arvTm": "090100",
+"dptTm": "090130"
+},
+{
+"trnNo": "A2039",
+"arvTm": "090430",
+"dptTm": "090500"
+},
+{
+"trnNo": "A3022",
+"arvTm": null,
+"dptTm": "090630"
+},
+{
+"trnNo": "A3021",
+"arvTm": "090730",
+"dptTm": null
+},
+{
+"trnNo": "A2041",
+"arvTm": "091100",
+"dptTm": "091130"
+},
+{
+"trnNo": "A2066",
+"arvTm": "091200",
+"dptTm": "091230"
+},
+{
+"trnNo": "A2043",
+"arvTm": "091530",
+"dptTm": "091600"
+},
+{
+"trnNo": "A3024",
+"arvTm": null,
+"dptTm": "091700"
+},
+{
+"trnNo": "A3023",
+"arvTm": "091900",
+"dptTm": null
+},
+{
+"trnNo": "A1009",
+"arvTm": null,
+"dptTm": "091950"
+},
+{
+"trnNo": "A2068",
+"arvTm": "092300",
+"dptTm": "092500"
+},
+{
+"trnNo": "A1012",
+"arvTm": null,
+"dptTm": "092350"
+},
+{
+"trnNo": "A2045",
+"arvTm": "092700",
+"dptTm": "092730"
+},
+{
+"trnNo": "A3026",
+"arvTm": null,
+"dptTm": "093000"
+},
+{
+"trnNo": "A2047",
+"arvTm": "093130",
+"dptTm": "093200"
+},
+{
+"trnNo": "A2070",
+"arvTm": "093430",
+"dptTm": "093500"
+},
+{
+"trnNo": "A2049",
+"arvTm": "093530",
+"dptTm": "093600"
+},
+{
+"trnNo": "A3025",
+"arvTm": "093900",
+"dptTm": null
+},
+{
+"trnNo": "A2072",
+"arvTm": "094230",
+"dptTm": "094300"
+},
+{
+"trnNo": "A2051",
+"arvTm": "094400",
+"dptTm": "094430"
+},
+{
+"trnNo": "A3027",
+"arvTm": "094900",
+"dptTm": null
+},
+{
+"trnNo": "A3028",
+"arvTm": null,
+"dptTm": "094900"
+},
+{
+"trnNo": "A2053",
+"arvTm": "095300",
+"dptTm": "095330"
+},
+{
+"trnNo": "A2074",
+"arvTm": "095430",
+"dptTm": "095630"
+},
+{
+"trnNo": "A1014",
+"arvTm": null,
+"dptTm": "095550"
+},
+{
+"trnNo": "A2055",
+"arvTm": "095830",
+"dptTm": "095900"
+}
+],
+"공항 계양": [
+{
+"trnNo": "A2007",
+"arvTm": "063030",
+"dptTm": "063100"
+},
+{
+"trnNo": "A2016",
+"arvTm": "063200",
+"dptTm": "063230"
+},
+{
+"trnNo": "A2018",
+"arvTm": "063630",
+"dptTm": "063700"
+},
+{
+"trnNo": "A2009",
+"arvTm": "064000",
+"dptTm": "064030"
+},
+{
+"trnNo": "A2020",
+"arvTm": "064230",
+"dptTm": "064300"
+},
+{
+"trnNo": "A2022",
+"arvTm": "064900",
+"dptTm": "064930"
+},
+{
+"trnNo": "A2011",
+"arvTm": "065200",
+"dptTm": "065230"
+},
+{
+"trnNo": "A2024",
+"arvTm": "065500",
+"dptTm": "065530"
+},
+{
+"trnNo": "A1006",
+"arvTm": null,
+"dptTm": "065930"
+},
+{
+"trnNo": "A2026",
+"arvTm": "070200",
+"dptTm": "070230"
+},
+{
+"trnNo": "A2013",
+"arvTm": "070230",
+"dptTm": "070300"
+},
+{
+"trnNo": "A1003",
+"arvTm": null,
+"dptTm": "070610"
+},
+{
+"trnNo": "A2028",
+"arvTm": "070630",
+"dptTm": "070700"
+},
+{
+"trnNo": "A2015",
+"arvTm": "071100",
+"dptTm": "071130"
+},
+{
+"trnNo": "A2030",
+"arvTm": "071130",
+"dptTm": "071200"
+},
+{
+"trnNo": "A2032",
+"arvTm": "071600",
+"dptTm": "071630"
+},
+{
+"trnNo": "A3001",
+"arvTm": "071630",
+"dptTm": "071700"
+},
+{
+"trnNo": "A2034",
+"arvTm": "072000",
+"dptTm": "072030"
+},
+{
+"trnNo": "A2017",
+"arvTm": "072230",
+"dptTm": "072300"
+},
+{
+"trnNo": "A2036",
+"arvTm": "072430",
+"dptTm": "072500"
+},
+{
+"trnNo": "A3003",
+"arvTm": "072900",
+"dptTm": "072930"
+},
+{
+"trnNo": "A2038",
+"arvTm": "072930",
+"dptTm": "073000"
+},
+{
+"trnNo": "A2019",
+"arvTm": "073400",
+"dptTm": "073430"
+},
+{
+"trnNo": "A1008",
+"arvTm": null,
+"dptTm": "073430"
+},
+{
+"trnNo": "A2040",
+"arvTm": "073700",
+"dptTm": "073730"
+},
+{
+"trnNo": "A3005",
+"arvTm": "073800",
+"dptTm": "073830"
+},
+{
+"trnNo": "A2042",
+"arvTm": "074030",
+"dptTm": "074100"
+},
+{
+"trnNo": "A1005",
+"arvTm": null,
+"dptTm": "074110"
+},
+{
+"trnNo": "A3004",
+"arvTm": "074400",
+"dptTm": "074430"
+},
+{
+"trnNo": "A2021",
+"arvTm": "074600",
+"dptTm": "074630"
+},
+{
+"trnNo": "A2044",
+"arvTm": "074700",
+"dptTm": "074730"
+},
+{
+"trnNo": "A3006",
+"arvTm": "075030",
+"dptTm": "075100"
+},
+{
+"trnNo": "A3007",
+"arvTm": "075100",
+"dptTm": "075130"
+},
+{
+"trnNo": "A2046",
+"arvTm": "075400",
+"dptTm": "075430"
+},
+{
+"trnNo": "A2023",
+"arvTm": "075600",
+"dptTm": "075630"
+},
+{
+"trnNo": "A3008",
+"arvTm": "075730",
+"dptTm": "075800"
+},
+{
+"trnNo": "A2048",
+"arvTm": "080100",
+"dptTm": "080130"
+},
+{
+"trnNo": "A3009",
+"arvTm": "080100",
+"dptTm": "080130"
+},
+{
+"trnNo": "A2050",
+"arvTm": "080500",
+"dptTm": "080530"
+},
+{
+"trnNo": "A2025",
+"arvTm": "080600",
+"dptTm": "080630"
+},
+{
+"trnNo": "A3010",
+"arvTm": "080830",
+"dptTm": "080900"
+},
+{
+"trnNo": "A3011",
+"arvTm": "081130",
+"dptTm": "081200"
+},
+{
+"trnNo": "A2052",
+"arvTm": "081300",
+"dptTm": "081330"
+},
+{
+"trnNo": "A2027",
+"arvTm": "081600",
+"dptTm": "081630"
+},
+{
+"trnNo": "A2054",
+"arvTm": "081730",
+"dptTm": "081800"
+},
+{
+"trnNo": "A3013",
+"arvTm": "082000",
+"dptTm": "082030"
+},
+{
+"trnNo": "A3012",
+"arvTm": "082200",
+"dptTm": "082230"
+},
+{
+"trnNo": "A2029",
+"arvTm": "082400",
+"dptTm": "082430"
+},
+{
+"trnNo": "A2056",
+"arvTm": "082600",
+"dptTm": "082630"
+},
+{
+"trnNo": "A1007",
+"arvTm": null,
+"dptTm": "082710"
+},
+{
+"trnNo": "A3014",
+"arvTm": "083000",
+"dptTm": "083030"
+},
+{
+"trnNo": "A3015",
+"arvTm": "083200",
+"dptTm": "083230"
+},
+{
+"trnNo": "A2058",
+"arvTm": "083430",
+"dptTm": "083500"
+},
+{
+"trnNo": "A2031",
+"arvTm": "083630",
+"dptTm": "083700"
+},
+{
+"trnNo": "A1010",
+"arvTm": null,
+"dptTm": "083930"
+},
+{
+"trnNo": "A2033",
+"arvTm": "084130",
+"dptTm": "084200"
+},
+{
+"trnNo": "A3016",
+"arvTm": "084200",
+"dptTm": "084230"
+},
+{
+"trnNo": "A3017",
+"arvTm": "084500",
+"dptTm": "084530"
+},
+{
+"trnNo": "A2060",
+"arvTm": "084630",
+"dptTm": "084700"
+},
+{
+"trnNo": "A2035",
+"arvTm": "084900",
+"dptTm": "084930"
+},
+{
+"trnNo": "A3018",
+"arvTm": "085100",
+"dptTm": "085130"
+},
+{
+"trnNo": "A3019",
+"arvTm": "085200",
+"dptTm": "085230"
+},
+{
+"trnNo": "A2037",
+"arvTm": "085500",
+"dptTm": "085530"
+},
+{
+"trnNo": "A2062",
+"arvTm": "085600",
+"dptTm": "085630"
+},
+{
+"trnNo": "A2039",
+"arvTm": "085830",
+"dptTm": "085900"
+},
+{
+"trnNo": "A3021",
+"arvTm": "090130",
+"dptTm": "090200"
+},
+{
+"trnNo": "A3020",
+"arvTm": "090230",
+"dptTm": "090300"
+},
+{
+"trnNo": "A2041",
+"arvTm": "090500",
+"dptTm": "090530"
+},
+{
+"trnNo": "A2064",
+"arvTm": "090700",
+"dptTm": "090730"
+},
+{
+"trnNo": "A2043",
+"arvTm": "090930",
+"dptTm": "091000"
+},
+{
+"trnNo": "A3022",
+"arvTm": "091200",
+"dptTm": "091230"
+},
+{
+"trnNo": "A3023",
+"arvTm": "091300",
+"dptTm": "091330"
+},
+{
+"trnNo": "A1009",
+"arvTm": null,
+"dptTm": "091610"
+},
+{
+"trnNo": "A2066",
+"arvTm": "091800",
+"dptTm": "091830"
+},
+{
+"trnNo": "A2045",
+"arvTm": "092100",
+"dptTm": "092130"
+},
+{
+"trnNo": "A3024",
+"arvTm": "092230",
+"dptTm": "092300"
+},
+{
+"trnNo": "A2047",
+"arvTm": "092530",
+"dptTm": "092600"
+},
+{
+"trnNo": "A1012",
+"arvTm": null,
+"dptTm": "092730"
+},
+{
+"trnNo": "A2049",
+"arvTm": "092930",
+"dptTm": "093000"
+},
+{
+"trnNo": "A2068",
+"arvTm": "093030",
+"dptTm": "093100"
+},
+{
+"trnNo": "A3025",
+"arvTm": "093300",
+"dptTm": "093330"
+},
+{
+"trnNo": "A3026",
+"arvTm": "093530",
+"dptTm": "093600"
+},
+{
+"trnNo": "A2051",
+"arvTm": "093800",
+"dptTm": "093830"
+},
+{
+"trnNo": "A2070",
+"arvTm": "094030",
+"dptTm": "094100"
+},
+{
+"trnNo": "A3027",
+"arvTm": "094300",
+"dptTm": "094330"
+},
+{
+"trnNo": "A2053",
+"arvTm": "094700",
+"dptTm": "094730"
+},
+{
+"trnNo": "A2072",
+"arvTm": "094830",
+"dptTm": "094900"
+},
+{
+"trnNo": "A2055",
+"arvTm": "095230",
+"dptTm": "095300"
+},
+{
+"trnNo": "A3028",
+"arvTm": "095430",
+"dptTm": "095500"
+},
+{
+"trnNo": "A2057",
+"arvTm": "095900",
+"dptTm": "095930"
+},
+{
+"trnNo": "A1014",
+"arvTm": null,
+"dptTm": "095930"
+}
+],
+"공항 청라국제도시": [
+{
+"trnNo": "A2005",
+"arvTm": "063030",
+"dptTm": "063100"
+},
+{
+"trnNo": "A2020",
+"arvTm": "063130",
+"dptTm": "063200"
+},
+{
+"trnNo": "A2022",
+"arvTm": "063800",
+"dptTm": "063830"
+},
+{
+"trnNo": "A2007",
+"arvTm": "064130",
+"dptTm": "064200"
+},
+{
+"trnNo": "A2024",
+"arvTm": "064400",
+"dptTm": "064430"
+},
+{
+"trnNo": "A2026",
+"arvTm": "064930",
+"dptTm": "065000"
+},
+{
+"trnNo": "A2009",
+"arvTm": "065100",
+"dptTm": "065130"
+},
+{
+"trnNo": "A1006",
+"arvTm": null,
+"dptTm": "065300"
+},
+{
+"trnNo": "A2028",
+"arvTm": "065530",
+"dptTm": "065600"
+},
+{
+"trnNo": "A2030",
+"arvTm": "070030",
+"dptTm": "070100"
+},
+{
+"trnNo": "A2011",
+"arvTm": "070300",
+"dptTm": "070330"
+},
+{
+"trnNo": "A2032",
+"arvTm": "070500",
+"dptTm": "070530"
+},
+{
+"trnNo": "A2034",
+"arvTm": "070900",
+"dptTm": "070930"
+},
+{
+"trnNo": "A1003",
+"arvTm": null,
+"dptTm": "071250"
+},
+{
+"trnNo": "A2036",
+"arvTm": "071330",
+"dptTm": "071400"
+},
+{
+"trnNo": "A2013",
+"arvTm": "071500",
+"dptTm": "071530"
+},
+{
+"trnNo": "A2038",
+"arvTm": "071830",
+"dptTm": "071900"
+},
+{
+"trnNo": "A2015",
+"arvTm": "072200",
+"dptTm": "072230"
+},
+{
+"trnNo": "A2040",
+"arvTm": "072430",
+"dptTm": "072500"
+},
+{
+"trnNo": "A1008",
+"arvTm": null,
+"dptTm": "072800"
+},
+{
+"trnNo": "A2042",
+"arvTm": "072930",
+"dptTm": "073000"
+},
+{
+"trnNo": "A2017",
+"arvTm": "073300",
+"dptTm": "073330"
+},
+{
+"trnNo": "A2044",
+"arvTm": "073600",
+"dptTm": "073630"
+},
+{
+"trnNo": "A2046",
+"arvTm": "074300",
+"dptTm": "074330"
+},
+{
+"trnNo": "A2019",
+"arvTm": "074500",
+"dptTm": "074530"
+},
+{
+"trnNo": "A1005",
+"arvTm": null,
+"dptTm": "074750"
+},
+{
+"trnNo": "A2048",
+"arvTm": "075000",
+"dptTm": "075030"
+},
+{
+"trnNo": "A2050",
+"arvTm": "075400",
+"dptTm": "075430"
+},
+{
+"trnNo": "A2021",
+"arvTm": "075700",
+"dptTm": "075730"
+},
+{
+"trnNo": "A2052",
+"arvTm": "080200",
+"dptTm": "080230"
+},
+{
+"trnNo": "A2054",
+"arvTm": "080630",
+"dptTm": "080700"
+},
+{
+"trnNo": "A2023",
+"arvTm": "080700",
+"dptTm": "080730"
+},
+{
+"trnNo": "A2056",
+"arvTm": "081500",
+"dptTm": "081530"
+},
+{
+"trnNo": "A2025",
+"arvTm": "081700",
+"dptTm": "081730"
+},
+{
+"trnNo": "A2058",
+"arvTm": "082330",
+"dptTm": "082400"
+},
+{
+"trnNo": "A2027",
+"arvTm": "082700",
+"dptTm": "082730"
+},
+{
+"trnNo": "A1010",
+"arvTm": null,
+"dptTm": "083300"
+},
+{
+"trnNo": "A1007",
+"arvTm": null,
+"dptTm": "083350"
+},
+{
+"trnNo": "A2060",
+"arvTm": "083530",
+"dptTm": "083600"
+},
+{
+"trnNo": "A2029",
+"arvTm": "083630",
+"dptTm": "083700"
+},
+{
+"trnNo": "A2062",
+"arvTm": "084500",
+"dptTm": "084530"
+},
+{
+"trnNo": "A2031",
+"arvTm": "084730",
+"dptTm": "084800"
+},
+{
+"trnNo": "A2033",
+"arvTm": "085230",
+"dptTm": "085300"
+},
+{
+"trnNo": "A2064",
+"arvTm": "085600",
+"dptTm": "085630"
+},
+{
+"trnNo": "A2035",
+"arvTm": "090000",
+"dptTm": "090030"
+},
+{
+"trnNo": "A2037",
+"arvTm": "090600",
+"dptTm": "090630"
+},
+{
+"trnNo": "A2066",
+"arvTm": "090700",
+"dptTm": "090730"
+},
+{
+"trnNo": "A2039",
+"arvTm": "090930",
+"dptTm": "091000"
+},
+{
+"trnNo": "A2041",
+"arvTm": "091600",
+"dptTm": "091630"
+},
+{
+"trnNo": "A2068",
+"arvTm": "091800",
+"dptTm": "091830"
+},
+{
+"trnNo": "A2043",
+"arvTm": "092030",
+"dptTm": "092100"
+},
+{
+"trnNo": "A1012",
+"arvTm": null,
+"dptTm": "092100"
+},
+{
+"trnNo": "A1009",
+"arvTm": null,
+"dptTm": "092250"
+},
+{
+"trnNo": "A2070",
+"arvTm": "092930",
+"dptTm": "093000"
+},
+{
+"trnNo": "A2045",
+"arvTm": "093200",
+"dptTm": "093230"
+},
+{
+"trnNo": "A2047",
+"arvTm": "093630",
+"dptTm": "093700"
+},
+{
+"trnNo": "A2072",
+"arvTm": "093730",
+"dptTm": "093800"
+},
+{
+"trnNo": "A2049",
+"arvTm": "094030",
+"dptTm": "094100"
+},
+{
+"trnNo": "A2051",
+"arvTm": "094900",
+"dptTm": "094930"
+},
+{
+"trnNo": "A2074",
+"arvTm": "094930",
+"dptTm": "095000"
+},
+{
+"trnNo": "A1014",
+"arvTm": null,
+"dptTm": "095300"
+},
+{
+"trnNo": "A2053",
+"arvTm": "095800",
+"dptTm": "095830"
+}
+],
+"공항 서울역": [
+{
+"trnNo": "A2006",
+"arvTm": "063330",
+"dptTm": null
+},
+{
+"trnNo": "A2013",
+"arvTm": null,
+"dptTm": "063400"
+},
+{
+"trnNo": "A2008",
+"arvTm": "063930",
+"dptTm": null
+},
+{
+"trnNo": "A2015",
+"arvTm": null,
+"dptTm": "064100"
+},
+{
+"trnNo": "A2010",
+"arvTm": "064430",
+"dptTm": null
+},
+{
+"trnNo": "A1003",
+"arvTm": null,
+"dptTm": "064500"
+},
+{
+"trnNo": "A3001",
+"arvTm": null,
+"dptTm": "064800"
+},
+{
+"trnNo": "A2012",
+"arvTm": "064900",
+"dptTm": null
+},
+{
+"trnNo": "A1004",
+"arvTm": "065130",
+"dptTm": null
+},
+{
+"trnNo": "A2017",
+"arvTm": null,
+"dptTm": "065400"
+},
+{
+"trnNo": "A2014",
+"arvTm": "065530",
+"dptTm": null
+},
+{
+"trnNo": "A3003",
+"arvTm": null,
+"dptTm": "070030"
+},
+{
+"trnNo": "A2016",
+"arvTm": "070100",
+"dptTm": null
+},
+{
+"trnNo": "A2018",
+"arvTm": "070530",
+"dptTm": null
+},
+{
+"trnNo": "A2019",
+"arvTm": null,
+"dptTm": "070530"
+},
+{
+"trnNo": "A3005",
+"arvTm": null,
+"dptTm": "070930"
+},
+{
+"trnNo": "A2020",
+"arvTm": "071130",
+"dptTm": null
+},
+{
+"trnNo": "A2021",
+"arvTm": null,
+"dptTm": "071600"
+},
+{
+"trnNo": "A2022",
+"arvTm": "071800",
+"dptTm": null
+},
+{
+"trnNo": "A1005",
+"arvTm": null,
+"dptTm": "072000"
+},
+{
+"trnNo": "A1006",
+"arvTm": "072130",
+"dptTm": null
+},
+{
+"trnNo": "A3007",
+"arvTm": null,
+"dptTm": "072230"
+},
+{
+"trnNo": "A2024",
+"arvTm": "072530",
+"dptTm": null
+},
+{
+"trnNo": "A2023",
+"arvTm": null,
+"dptTm": "072730"
+},
+{
+"trnNo": "A2026",
+"arvTm": "073130",
+"dptTm": null
+},
+{
+"trnNo": "A3009",
+"arvTm": null,
+"dptTm": "073230"
+},
+{
+"trnNo": "A2028",
+"arvTm": "073600",
+"dptTm": null
+},
+{
+"trnNo": "A2025",
+"arvTm": null,
+"dptTm": "073730"
+},
+{
+"trnNo": "A2030",
+"arvTm": "074100",
+"dptTm": null
+},
+{
+"trnNo": "A3011",
+"arvTm": null,
+"dptTm": "074300"
+},
+{
+"trnNo": "A2032",
+"arvTm": "074530",
+"dptTm": null
+},
+{
+"trnNo": "A2027",
+"arvTm": null,
+"dptTm": "074730"
+},
+{
+"trnNo": "A2034",
+"arvTm": "074930",
+"dptTm": null
+},
+{
+"trnNo": "A3013",
+"arvTm": null,
+"dptTm": "075130"
+},
+{
+"trnNo": "A2036",
+"arvTm": "075400",
+"dptTm": null
+},
+{
+"trnNo": "A2029",
+"arvTm": null,
+"dptTm": "075530"
+},
+{
+"trnNo": "A1008",
+"arvTm": "075630",
+"dptTm": null
+},
+{
+"trnNo": "A2038",
+"arvTm": "080030",
+"dptTm": null
+},
+{
+"trnNo": "A3015",
+"arvTm": null,
+"dptTm": "080200"
+},
+{
+"trnNo": "A1007",
+"arvTm": null,
+"dptTm": "080600"
+},
+{
+"trnNo": "A2040",
+"arvTm": "080630",
+"dptTm": null
+},
+{
+"trnNo": "A2031",
+"arvTm": null,
+"dptTm": "080800"
+},
+{
+"trnNo": "A2042",
+"arvTm": "081000",
+"dptTm": null
+},
+{
+"trnNo": "A2033",
+"arvTm": null,
+"dptTm": "081300"
+},
+{
+"trnNo": "A3004",
+"arvTm": "081330",
+"dptTm": null
+},
+{
+"trnNo": "A2044",
+"arvTm": "081630",
+"dptTm": null
+},
+{
+"trnNo": "A3017",
+"arvTm": null,
+"dptTm": "081630"
+},
+{
+"trnNo": "A3006",
+"arvTm": "082000",
+"dptTm": null
+},
+{
+"trnNo": "A2035",
+"arvTm": null,
+"dptTm": "082030"
+},
+{
+"trnNo": "A2046",
+"arvTm": "082330",
+"dptTm": null
+},
+{
+"trnNo": "A3019",
+"arvTm": null,
+"dptTm": "082330"
+},
+{
+"trnNo": "A2037",
+"arvTm": null,
+"dptTm": "082630"
+},
+{
+"trnNo": "A3008",
+"arvTm": "082700",
+"dptTm": null
+},
+{
+"trnNo": "A2039",
+"arvTm": null,
+"dptTm": "083000"
+},
+{
+"trnNo": "A2048",
+"arvTm": "083030",
+"dptTm": null
+},
+{
+"trnNo": "A3021",
+"arvTm": null,
+"dptTm": "083300"
+},
+{
+"trnNo": "A2050",
+"arvTm": "083430",
+"dptTm": null
+},
+{
+"trnNo": "A2041",
+"arvTm": null,
+"dptTm": "083630"
+},
+{
+"trnNo": "A3010",
+"arvTm": "083800",
+"dptTm": null
+},
+{
+"trnNo": "A2043",
+"arvTm": null,
+"dptTm": "084100"
+},
+{
+"trnNo": "A2052",
+"arvTm": "084230",
+"dptTm": null
+},
+{
+"trnNo": "A3023",
+"arvTm": null,
+"dptTm": "084430"
+},
+{
+"trnNo": "A2054",
+"arvTm": "084700",
+"dptTm": null
+},
+{
+"trnNo": "A2045",
+"arvTm": null,
+"dptTm": "085100"
+},
+{
+"trnNo": "A3012",
+"arvTm": "085130",
+"dptTm": null
+},
+{
+"trnNo": "A1009",
+"arvTm": null,
+"dptTm": "085500"
+},
+{
+"trnNo": "A2056",
+"arvTm": "085530",
+"dptTm": null
+},
+{
+"trnNo": "A2047",
+"arvTm": null,
+"dptTm": "085700"
+},
+{
+"trnNo": "A3014",
+"arvTm": "085930",
+"dptTm": null
+},
+{
+"trnNo": "A2049",
+"arvTm": null,
+"dptTm": "090100"
+},
+{
+"trnNo": "A1010",
+"arvTm": "090130",
+"dptTm": null
+},
+{
+"trnNo": "A3025",
+"arvTm": null,
+"dptTm": "090430"
+},
+{
+"trnNo": "A2058",
+"arvTm": "090530",
+"dptTm": null
+},
+{
+"trnNo": "A2051",
+"arvTm": null,
+"dptTm": "090930"
+},
+{
+"trnNo": "A3016",
+"arvTm": "091130",
+"dptTm": null
+},
+{
+"trnNo": "A3027",
+"arvTm": null,
+"dptTm": "091430"
+},
+{
+"trnNo": "A2060",
+"arvTm": "091600",
+"dptTm": null
+},
+{
+"trnNo": "A2053",
+"arvTm": null,
+"dptTm": "091830"
+},
+{
+"trnNo": "A3018",
+"arvTm": "092030",
+"dptTm": null
+},
+{
+"trnNo": "A2055",
+"arvTm": null,
+"dptTm": "092400"
+},
+{
+"trnNo": "A2062",
+"arvTm": "092530",
+"dptTm": null
+},
+{
+"trnNo": "A2057",
+"arvTm": null,
+"dptTm": "093030"
+},
+{
+"trnNo": "A3020",
+"arvTm": "093130",
+"dptTm": null
+},
+{
+"trnNo": "A2059",
+"arvTm": null,
+"dptTm": "093430"
+},
+{
+"trnNo": "A2064",
+"arvTm": "093600",
+"dptTm": null
+},
+{
+"trnNo": "A3022",
+"arvTm": "094100",
+"dptTm": null
+},
+{
+"trnNo": "A3029",
+"arvTm": null,
+"dptTm": "094100"
+},
+{
+"trnNo": "A1011",
+"arvTm": null,
+"dptTm": "094500"
+},
+{
+"trnNo": "A2061",
+"arvTm": null,
+"dptTm": "094700"
+},
+{
+"trnNo": "A2066",
+"arvTm": "094700",
+"dptTm": null
+},
+{
+"trnNo": "A1012",
+"arvTm": "094930",
+"dptTm": null
+},
+{
+"trnNo": "A3031",
+"arvTm": null,
+"dptTm": "095200"
+},
+{
+"trnNo": "A3024",
+"arvTm": "095330",
+"dptTm": null
+},
+{
+"trnNo": "A2063",
+"arvTm": null,
+"dptTm": "095830"
+},
+{
+"trnNo": "A2068",
+"arvTm": "095930",
+"dptTm": null
+}
+]
+}

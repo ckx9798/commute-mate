@@ -254,3 +254,34 @@ async def test_has_trains():
     k2.down = True
     _, _, _, d2 = new_dir(k2)
     assert await d2.has_trains("수인분당선", [YATAP, IMAE]) is None
+
+
+async def test_has_trains_excludes_passing_train():
+    # 최종 리뷰 C2: 야탑을 통과(출발 시각만)하는 K9는 저장 확인에서도 후보가 아니다. 앞 역 모란에 2분 전 같은 번호
+    k = FakeKric({
+        ("K225", "8"): [kr("K9", None, "075800")],
+        ("K226", "8"): [kr("K9", None, "080000")],
+        ("K227", "8"): [kr("K9", "080200", "080230")],
+    })
+    _, _, _, d = new_dir(k)
+    assert await d.has_trains("수인분당선", [YATAP, IMAE]) is False
+
+
+class SeoulStationClient(NewLineClient):
+    async def find_station(self, name):
+        self.calls.append(("find", name))
+        return {
+            "서울": [{"STATION_CD": "9005", "STATION_NM": "서울", "LINE_NUM": "GTX-A", "FR_CODE": "X106"}],
+            "서울역": [{"STATION_CD": "0150", "STATION_NM": "서울역", "LINE_NUM": "01호선", "FR_CODE": "133"},
+                      {"STATION_CD": "4201", "STATION_NM": "서울역", "LINE_NUM": "공항철도", "FR_CODE": "A01"},
+                      {"STATION_CD": "1251", "STATION_NM": "서울역", "LINE_NUM": "경의선", "FR_CODE": "P313"}],
+        }.get(name, [])
+
+
+async def test_find_matches_names_with_or_without_station_suffix():
+    # 최종 리뷰 I2: 서울시 자료는 공항철도·1·4호선이 '서울역', GTX-A가 '서울'. 서울시 검색은 이름이 정확히 같아야 나온다
+    c, st0 = SeoulStationClient(), Store(":memory:")
+    d = StationDirectory(c, CachedTimetables(st0, c, kric=FakeKric()), st0, kric_enabled=True)
+    for q in ("서울역", "서울"):
+        assert {s.line for s in await d.find(q)} == {"01호선", "공항철도", "GTX-A"}
+    assert await d.unsupported_lines("서울역") == ["경의중앙선"]

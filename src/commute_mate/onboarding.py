@@ -31,7 +31,7 @@ from commute_mate.domain.onboarding import (
     walk_run_from_distance,
 )
 from commute_mate.domain.lines import line_label
-from commute_mate.domain.stations import LOOP_LINES, Station, direction_to, find_station, neighbors, path_between
+from commute_mate.domain.stations import LOOP_LINES, Station, bare_name, direction_to, find_station, neighbors, path_between
 from commute_mate.seoul.errors import SeoulUnavailable
 from commute_mate.transfer_info import ahead_names, fast_transfer, transfer_seconds
 
@@ -257,10 +257,10 @@ class Onboarding:
             except SeoulUnavailable as e:  # 한 호선만 안 되면 그 호선만 건너뛴다
                 failed = e
                 continue
-            by_name2 = {s.name: s for s in st2}
+            by_name2 = {bare_name(s.name): s for s in st2}  # '서울역'과 '서울'을 같은 역으로
             loop2 = dest.line in LOOP_LINES
             for t1 in stations1:
-                t2 = by_name2.get(t1.name)
+                t2 = by_name2.get(bare_name(t1.name))
                 if t2 is None or t1.cd == d["board_cd"] or t2.cd == dest.cd:
                     continue
                 p1 = path_between(stations1, d["board_cd"], d["next_cd"], t1.cd, loop=loop1)
