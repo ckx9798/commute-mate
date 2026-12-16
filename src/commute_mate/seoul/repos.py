@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from commute_mate.domain.lines import KRIC_LINES, line_label, seg_seconds
+from commute_mate.domain.linemap import LineMap, build_line_map
+from commute_mate.domain.lines import KRIC_LINES, base_line, line_graph, line_label, seg_seconds
 from commute_mate.domain.onboarding import inout_from_timetables
 from commute_mate.domain.stations import Station, bare_name, parse_line_stations, parse_station_coords
-from commute_mate.domain.timetable import TrainStop, candidates, kric_day_codes, parse_kric_timetable, parse_station_timetable
+from commute_mate.domain.timetable import MAX_SEGMENT_S, TrainStop, candidates, kric_day_codes, parse_kric_timetable, parse_station_timetable
 from commute_mate.kric import kric_code
 from commute_mate.seoul.errors import SeoulUnavailable
 
@@ -16,7 +17,8 @@ CACHE_DAYS = 7
 
 
 class CachedTimetables:
-    """역 시간표. 역 코드가 KRIC 코드 표에 있으면(새 노선) KRIC, 아니면 서울시. KRIC는 양방향 한 벌이라 inout 0으로 캐시한다."""
+    """역 시간표. 역 코드가 KRIC 코드 표에 있으면(새 노선) KRIC, 아니면 서울시. KRIC는 양방향 한 벌이라 inout 0으로 캐시한다.
+    새로 받은 시간표가 비었는데 예전 캐시에 열차가 있으면 예전 것을 쓰고 덮지 않는다(12/16 서울시 1호선이 잠깐 전 역 0건)."""
 
     def __init__(self, store, client, kric=None):
         self.store = store
@@ -36,6 +38,10 @@ class CachedTimetables:
                 if stale is None:
                     raise
                 return parse_station_timetable(stale)
+            if not rows:
+                stale = self.store.get_timetable(station_cd, week, inout)
+                if stale:
+                    return parse_station_timetable(stale)
             self.store.put_timetable(station_cd, week, inout, rows)
         return parse_station_timetable(rows)
 
@@ -54,6 +60,10 @@ class CachedTimetables:
                 if stale is None:
                     raise
                 return parse_kric_timetable(stale)
+            if not rows:
+                stale = self.store.get_timetable(cd, week, 0)
+                if stale:
+                    return parse_kric_timetable(stale)
             self.store.put_timetable(cd, week, 0, rows or [])
         return parse_kric_timetable(rows or [])
 
@@ -78,6 +88,7 @@ class StationDirectory:
         self.store = store
         self.kric_enabled = kric_enabled
         self._lines: dict[str, list[Station]] = {}
+        self._rows_cache: dict[str, list[dict]] = {}  # 서울시 LINE_NUM → 역 목록 행(본선과 지선이 한 번만 받게)
         self._coords: dict[str, tuple[float, float]] | None = None
         self._last: tuple[str, list[dict]] | None = None  # find 다음 unsupported_lines가 같은 검색을 다시 부르지 않게
 
@@ -116,19 +127,26 @@ class StationDirectory:
         return out
 
     async def stations(self, line: str) -> list[Station]:
-        """호선 역 목록. SQLite에도 저장해 재시작 직후 API가 안 돼도 쓴다."""
+        """호선 역 목록. SQLite에도 저장해 재시작 직후 API가 안 돼도 쓴다. 2호선 지선(별도 노선)은 02호선 목록에서 지선 역만."""
         if line not in self._lines:
-            key = f"line:{line}"
-            try:
-                rows = await self.client.line_stations(line)
-                self.store.kv_set(key, json.dumps(rows, ensure_ascii=False))
-            except SeoulUnavailable:
-                cached = self.store.kv_get(key)
-                if cached is None:
-                    raise
-                rows = json.loads(cached)
-            self._lines[line] = parse_line_stations(rows)
+            base = base_line(line)
+            rows = self._rows_cache.get(base)
+            if rows is None:
+                key = f"line:{base}"
+                try:
+                    rows = await self.client.line_stations(base)
+                    self.store.kv_set(key, json.dumps(rows, ensure_ascii=False))
+                except SeoulUnavailable:
+                    cached = self.store.kv_get(key)
+                    if cached is None:
+                        raise
+                    rows = json.loads(cached)
+                self._rows_cache[base] = rows
+            self._lines[line] = [s for s in parse_line_stations(rows) if s.line == line]
         return self._lines[line]
+
+    async def line_map(self, line: str) -> LineMap:
+        return build_line_map(line, await self.stations(line))
 
     async def coords(self, cd: str) -> tuple[float, float] | None:
         """역 코드의 (위도, 경도). 데이터에 없는 역이면 None. 처음 한 번 전체를 받아 SQLite에도 둔다."""
@@ -147,6 +165,11 @@ class StationDirectory:
 
     async def inout(self, line: str, board_cd: str, next_cd: str) -> int | None:
         k = KRIC_LINES.get(line)
+        if k is not None and k.up_ends:  # 갈라지는 KRIC 노선: 그 방향으로 가면 상행 끝 역이 나오면 상행
+            m = await self.line_map(line)
+            if next_cd not in {s.cd for s in m.neighbors(board_cd)}:
+                return None
+            return 1 if any(n in k.up_ends for n in m.ahead_names(board_cd, next_cd, board_cd)) else 2
         if k is not None:  # 새 노선: 역 순서와 노선 표의 상행 끝으로(KRIC 시간표는 방향이 섞여 온다)
             idx = {s.cd: i for i, s in enumerate(await self.stations(line))}
             if board_cd not in idx or next_cd not in idx:
@@ -158,21 +181,29 @@ class StationDirectory:
         nxt = {tag: await self.timetables.stops(next_cd, week, tag) for tag in (1, 2)}
         return inout_from_timetables(board, nxt)
 
-    async def has_trains(self, line: str, path_cds: list[str]) -> bool | None:
-        """새 노선 구간이면 저장 전에 평일 시간표로 후보 열차가 나오는지 본다(GTX-A 서울↔수서처럼 열차가 안 잇는 구간을 막는다).
-        1~9호선은 확인하지 않고 True. 시간표를 못 받으면 None."""
-        if line not in KRIC_LINES:
+    async def has_trains(self, line: str, path_cds: list[str], inout: int = 0) -> bool | None:
+        """저장 전에 평일 시간표로 후보 열차가 나오는지 본다. 시간표를 못 받으면 None.
+        - 새 노선(KRIC): GTX-A 서울↔수서처럼 열차가 안 잇는 구간을 막는다. 갈림역 뒤 바로 앞 역이 둘이면 둘 다 통과 판정에 쓴다
+        - 갈라지는 서울시 노선(1·5호선, 2호선 지선): 갈래를 바꿔 타는 경로(부평→수원)를 막는다. 방향 태그(inout)의 시간표가
+          비어 오면(장애) 열차 없음이 아니라 None
+        - 그 밖의 1~9호선은 확인하지 않고 True"""
+        if line in KRIC_LINES:
+            try:
+                t = (await self.line_map(line)).travel(path_cds[0], path_cds[1], path_cds[-1], 1)
+                board = await self.timetables.stops(path_cds[0], 1, 0)
+                alight = await self.timetables.stops(path_cds[-1], 1, 0)
+                nxt = alight if path_cds[1] == path_cds[-1] else await self.timetables.stops(path_cds[1], 1, 0)
+                prev = [x for cd in (t.prev_cds if t else []) for x in await self.timetables.stops(cd, 1, 0)]
+            except SeoulUnavailable:
+                return None
+            return bool(candidates(board, alight, len(path_cds) - 1, seg_seconds(line), nxt=nxt, prev=prev))
+        if line not in line_graph():
             return True
         try:
-            st = await self.stations(line)
-            idx = {s.cd: i for i, s in enumerate(st)}
-            i, j = idx.get(path_cds[0]), idx.get(path_cds[1])
-            p = (i - (1 if j > i else -1)) if i is not None and j is not None else -1
-            prev_cd = st[p].cd if 0 <= p < len(st) else None
-            board = await self.timetables.stops(path_cds[0], 1, 0)
-            alight = await self.timetables.stops(path_cds[-1], 1, 0)
-            nxt = alight if path_cds[1] == path_cds[-1] else await self.timetables.stops(path_cds[1], 1, 0)
-            prev = await self.timetables.stops(prev_cd, 1, 0) if prev_cd else []
+            board = await self.timetables.stops(path_cds[0], 1, inout)
+            alight = await self.timetables.stops(path_cds[-1], 1, inout)
         except SeoulUnavailable:
             return None
-        return bool(candidates(board, alight, len(path_cds) - 1, seg_seconds(line), nxt=nxt, prev=prev))
+        if not board or not alight:
+            return None
+        return bool(candidates(board, alight, len(path_cds) - 1, MAX_SEGMENT_S))

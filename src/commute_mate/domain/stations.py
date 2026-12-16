@@ -3,13 +3,16 @@
 역 순서는 외부코드(FR_CODE) 숫자 순. 지선(FR_CODE에 '-')·숫자가 아닌 코드는 본선이 아니라 제외한다.
 새 노선(domain/lines.py의 KRIC_LINES)은 '글자 + 숫자' 코드(K226, A042 등)를 받아 그 순서로 정렬한다.
 2호선 본선은 순환이라 끝(243)과 처음(201)이 이어진다.
+갈라지는 노선(연결 데이터 data/line_graph.json이 있는 노선: 1·5호선, 경의중앙, 경춘)은 데이터에 있는 역만, 데이터 순서로 둔다.
+2호선 지선은 별도 노선(`02호선 성수지선` 등)이라 그 역(갈림역 포함)은 지선 노선의 역으로 하나 더 만든다.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
 
-from commute_mate.domain.lines import KRIC_LINES, fr_sort_key, kric_fr_ok
+from commute_mate.domain.lines import KRIC_LINES, fr_sort_key, graph_codes, kric_fr_ok, virtual_lines
 
 LOOP_LINES = {"02호선"}
 
@@ -26,21 +29,35 @@ def _fr_num(fr: str) -> int | None:
     return int(fr) if fr.isdigit() else None
 
 
+@cache
+def _graph_index(line: str) -> dict[str, int]:
+    return {cd: i for i, cd in enumerate(graph_codes(line))}
+
+
 def _sort_key(s: Station) -> tuple[str, int, int]:
+    g = _graph_index(s.line)
+    if g:
+        return ("", g[s.cd], 0)
     k = KRIC_LINES.get(s.line)
     return fr_sort_key(s.fr, k.base_digits) if k else ("", int(s.fr), 0)
 
 
 def parse_line_stations(rows: list[dict]) -> list[Station]:
-    """1~9호선은 숫자 코드(본선)만, 새 노선(KRIC_LINES)은 글자 + 숫자 코드까지 받는다. 지선('-')은 둘 다 뺀다."""
+    """연결 데이터가 있는 노선은 데이터의 역만. 그 밖에 1~9호선은 숫자 코드(본선)만, 새 노선(KRIC_LINES)은 글자 + 숫자 코드까지
+    받는다. 지선('-')은 둘 다 뺀다. 2호선 지선 역(갈림역 포함)은 지선 노선의 역을 하나 더 만든다."""
     out = []
     for r in rows:
         fr = str(r.get("FR_CODE", "")).strip()
         line = str(r.get("LINE_NUM", ""))
-        ok = kric_fr_ok(fr) if line in KRIC_LINES else _fr_num(fr) is not None
-        if not ok:
-            continue
-        out.append(Station(str(r["STATION_CD"]), str(r["STATION_NM"]).strip(), fr, line))
+        cd, name = str(r["STATION_CD"]), str(r["STATION_NM"]).strip()
+        g = _graph_index(line)
+        if g:
+            ok = cd in g
+        else:
+            ok = kric_fr_ok(fr) if line in KRIC_LINES else _fr_num(fr) is not None
+        if ok:
+            out.append(Station(cd, name, fr, line))
+        out += [Station(cd, name, fr, v) for v in virtual_lines(line) if cd in _graph_index(v)]
     out.sort(key=_sort_key)
     return out
 

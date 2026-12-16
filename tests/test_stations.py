@@ -15,9 +15,10 @@ def line2():
 def test_parse_line_stations_keeps_main_line_sorted():
     rows = json.loads((FIX / "line.json").read_text())["SearchSTNBySubwayLineInfo"]["row"]
     rows = rows + [{"STATION_CD": "0244", "STATION_NM": "용답", "LINE_NUM": "02호선", "FR_CODE": "211-1"}]
-    st = parse_line_stations(rows)
+    st = [s for s in parse_line_stations(rows) if s.line == "02호선"]
     assert [s.fr for s in st] == sorted(s.fr for s in st)
     assert all("-" not in s.fr for s in st)
+    assert [(s.name, s.line) for s in parse_line_stations(rows) if s.cd == "0244"] == [("용답", "02호선 성수지선")]  # 2단계: 지선은 별도 노선
 
 
 def test_neighbors_on_loop_wrap_around():

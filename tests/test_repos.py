@@ -46,7 +46,7 @@ async def test_find_strips_suffix_and_returns_lines():
     st0 = Store(":memory:")
     d = StationDirectory(FakeClient(), CachedTimetables(st0, FakeClient()), st0)
     found = await d.find("신도림역")
-    assert {s.line for s in found} == {"01호선", "02호선"}
+    assert {s.line for s in found} == {"01호선", "02호선", "02호선 신정지선"}  # 2단계: 신도림은 신정지선 갈림역
 
 
 async def test_line_stations_main_line_only_and_cached():
@@ -157,7 +157,7 @@ class NewLineClient(FakeClient):
         self.calls.append(("find", name))
         return {
             "야탑": [{"STATION_CD": YATAP, "STATION_NM": "야탑", "LINE_NUM": "수인분당선", "FR_CODE": "K226"}],
-            "수원": [{"STATION_CD": "1712", "STATION_NM": "수원", "LINE_NUM": "01호선", "FR_CODE": "P155"},
+            "수원": [{"STATION_CD": "1713", "STATION_NM": "수원", "LINE_NUM": "01호선", "FR_CODE": "P155"},
                      {"STATION_CD": "1885", "STATION_NM": "수원", "LINE_NUM": "수인분당선", "FR_CODE": "K245"}],
             "홍대입구": [{"STATION_CD": "0239", "STATION_NM": "홍대입구", "LINE_NUM": "02호선", "FR_CODE": "239"},
                        {"STATION_CD": "1264", "STATION_NM": "홍대입구", "LINE_NUM": "경의선", "FR_CODE": "K314"}],
@@ -232,8 +232,8 @@ async def test_directory_with_kric_finds_new_line_station():
 
 async def test_unsupported_lines_lists_line1_letter_section_and_gyeongui():
     _, _, _, d = new_dir(FakeKric())
-    assert [s.line for s in await d.find("수원")] == ["수인분당선"]
-    assert await d.unsupported_lines("수원") == ["1호선"]
+    assert [s.line for s in await d.find("수원")] == ["01호선", "수인분당선"]  # 2단계: 1호선 경부선 구간 지원
+    assert await d.unsupported_lines("수원") == []
     assert await d.unsupported_lines("홍대입구") == []  # 경의중앙선은 2단계부터 KRIC 노선
     _, _, _, no_kric = new_dir(None)
     assert await no_kric.unsupported_lines("홍대입구") == ["경의중앙선"]
@@ -287,3 +287,146 @@ async def test_find_matches_names_with_or_without_station_suffix():
     for q in ("서울역", "서울"):
         assert {s.line for s in await d.find(q)} == {"01호선", "공항철도", "GTX-A", "경의선"}
     assert await d.unsupported_lines("서울역") == []
+
+
+# ---- 2단계: 갈라지는 노선(연결 데이터), 2호선 지선(별도 노선), 저장 확인, 캐시 보호 ----
+from commute_mate.domain.lines import line_graph  # noqa: E402
+
+
+def graph_rows(line: str, line_num: str | None = None) -> list[dict]:
+    out, seen = [], set()
+    for seg in line_graph()[line]["segments"]:
+        for cd, name in seg:
+            if cd not in seen:
+                seen.add(cd)
+                out.append({"STATION_CD": cd, "STATION_NM": name, "LINE_NUM": line_num or line, "FR_CODE": "?"})
+    return out
+
+
+def gcd(line: str, name: str) -> str:
+    return next(r["STATION_CD"] for r in graph_rows(line) if r["STATION_NM"] == name)
+
+
+class BranchClient(FakeClient):
+    def __init__(self, tt=None):
+        super().__init__()
+        self.tt = tt or {}
+
+    async def line_stations(self, line):
+        self.calls.append(("line", line))
+        if line == "02호선":  # 본선 두 역 + 두 지선(갈림역 신도림·성수는 본선 코드 그대로)
+            rows = [{"STATION_CD": "0233", "STATION_NM": "대림", "LINE_NUM": line, "FR_CODE": "233"},
+                    {"STATION_CD": "0234", "STATION_NM": "신도림", "LINE_NUM": line, "FR_CODE": "234"}]
+            for v in ("02호선 성수지선", "02호선 신정지선"):
+                rows += [r for r in graph_rows(v, "02호선") if r["STATION_CD"] not in {x["STATION_CD"] for x in rows}]
+            return rows
+        return graph_rows(line)
+
+    async def station_timetable(self, cd, week, inout):
+        self.calls.append(("tt", cd, week, inout))
+        return self.tt.get((cd, inout), [])
+
+
+def branch_dir(tt=None, kric=None):
+    c, st0 = BranchClient(tt), Store(":memory:")
+    t = CachedTimetables(st0, c, kric=kric)
+    return c, st0, StationDirectory(c, t, st0, kric_enabled=kric is not None)
+
+
+def test_parse_keeps_graph_codes_in_graph_order():
+    from commute_mate.domain.stations import parse_line_stations
+    rows = [{"STATION_CD": "1713", "STATION_NM": "수원", "LINE_NUM": "01호선", "FR_CODE": "P155"},
+            {"STATION_CD": "9999", "STATION_NM": "없는역", "LINE_NUM": "01호선", "FR_CODE": "P999"},
+            {"STATION_CD": "1919", "STATION_NM": "연천", "LINE_NUM": "01호선", "FR_CODE": "100-3"}]
+    assert [s.name for s in parse_line_stations(rows)] == ["연천", "수원"]
+
+
+def test_parse_adds_spur_line_station_for_junction_and_spur():
+    from commute_mate.domain.stations import parse_line_stations
+    rows = [{"STATION_CD": "0211", "STATION_NM": "성수", "LINE_NUM": "02호선", "FR_CODE": "211"},
+            {"STATION_CD": "0244", "STATION_NM": "용답", "LINE_NUM": "02호선", "FR_CODE": "211-1"},
+            {"STATION_CD": "0222", "STATION_NM": "강남", "LINE_NUM": "02호선", "FR_CODE": "222"}]
+    got = {(s.cd, s.line) for s in parse_line_stations(rows)}
+    assert got == {("0211", "02호선"), ("0211", "02호선 성수지선"), ("0244", "02호선 성수지선"), ("0222", "02호선")}
+
+
+async def test_spur_line_stations_include_junction_and_share_fetch():
+    c, _, d = branch_dir()
+    spur = await d.stations("02호선 신정지선")
+    main = await d.stations("02호선")
+    assert [s.name for s in spur] == ["신도림", "도림천", "양천구청", "신정네거리", "까치산"]
+    assert {s.line for s in spur} == {"02호선 신정지선"} and [s.name for s in main] == ["대림", "신도림"]
+    assert [x for x in c.calls if x[0] == "line"] == [("line", "02호선")]
+
+
+async def test_line_map_for_branch_line():
+    _, _, d = branch_dir()
+    m = await d.line_map("01호선")
+    assert [s.name for s in m.neighbors(gcd("01호선", "구로"))] == ["신도림", "구일", "가산디지털단지"]
+
+
+async def test_inout_kric_branch_line_by_up_ends():
+    _, _, d = branch_dir(kric=FakeKric())
+    g = lambda n: gcd("경의선", n)  # noqa: E731
+    assert await d.inout("경의선", g("가좌"), g("디지털미디어시티")) == 1  # 문산 쪽 = 상행
+    assert await d.inout("경의선", g("가좌"), g("신촌")) == 2  # 서울역 갈래 = 하행(12/16 실시간: 문산→서울 updnLine 1)
+    assert await d.inout("경의선", g("가좌"), g("홍대입구")) == 2  # 용산·덕소 쪽 = 하행
+    assert await d.inout("경의선", g("서울역"), g("신촌")) == 1
+    assert await d.inout("경의선", g("가좌"), g("서강대")) is None  # 이웃이 아님
+    c = lambda n: gcd("경춘선", n)  # noqa: E731
+    assert await d.inout("경춘선", c("상봉"), c("광운대")) == 1
+    assert await d.inout("경춘선", c("상봉"), c("중랑")) == 1
+    assert await d.inout("경춘선", c("상봉"), c("망우")) == 2
+
+
+def tt_row(no, arr, dep):
+    return {"TRAIN_NO": no, "ARRIVETIME": arr, "LEFTTIME": dep}
+
+
+async def test_has_trains_seoul_branch_line_no_through_train():
+    bp, sw = gcd("01호선", "부평"), gcd("01호선", "수원")
+    _, _, d = branch_dir({(bp, 1): [tt_row("K100", "08:00:00", "08:00:30")], (sw, 1): [tt_row("K200", "08:40:00", "08:40:30")]})
+    path = [s.cd for s in (await d.line_map("01호선")).path(bp, gcd("01호선", "부개"), sw)]  # 구로 경유 나무 경로
+    assert await d.has_trains("01호선", path, inout=1) is False
+    _, _, d2 = branch_dir({(bp, 1): [tt_row("K100", "08:00:00", "08:00:30")], (sw, 1): [tt_row("K100", "08:40:00", "08:40:30")]})
+    assert await d2.has_trains("01호선", path, inout=1) is True
+
+
+async def test_has_trains_empty_timetable_is_unknown():
+    # 12/16 16:50 서울시 1호선 시간표가 전 역 0건(장애). 열차 없음이 아니라 모름(잠시 뒤 다시)
+    _, _, d = branch_dir()
+    assert await d.has_trains("01호선", [gcd("01호선", "서울역"), gcd("01호선", "남영"), gcd("01호선", "수원")], inout=2) is None
+
+
+class SeqClient(FakeClient):
+    def __init__(self, answers):
+        super().__init__()
+        self.answers = list(answers)
+
+    async def station_timetable(self, cd, week, inout):
+        self.calls.append(("tt", cd, week, inout))
+        return self.answers.pop(0)
+
+
+async def test_empty_answer_keeps_old_cache():
+    c, st = SeqClient([[tt_row("A", "08:00:00", "08:00:30")], []]), Store(":memory:")
+    repo = CachedTimetables(st, c)
+    assert [s.train_no for s in await repo.stops("0234", 1, 1)] == ["A"]
+    st.db.execute("UPDATE timetable_cache SET fetched_at='2026-01-01T00:00:00+00:00'")
+    assert [s.train_no for s in await repo.stops("0234", 1, 1)] == ["A"]
+    assert st.get_timetable("0234", 1, 1) == [tt_row("A", "08:00:00", "08:00:30")]
+
+
+async def test_empty_answer_without_cache_is_stored():
+    c, st = SeqClient([[]]), Store(":memory:")
+    assert await CachedTimetables(st, c).stops("0234", 1, 1) == []
+    assert st.get_timetable("0234", 1, 1) == []
+
+
+async def test_kric_empty_answer_keeps_old_cache():
+    k = FakeKric({("K226", "8"): [kr("K6056", "080000", "080030")]})
+    _, st0, t, _ = new_dir(k)
+    await t.stops(YATAP, 1, 1)
+    st0.db.execute("UPDATE timetable_cache SET fetched_at='2026-01-01T00:00:00+00:00'")
+    k.rows = {}
+    assert [s.train_no for s in await t.stops(YATAP, 1, 1)] == ["K6056"]

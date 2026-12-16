@@ -19,9 +19,11 @@ def test_airport_three_digit_codes_slot_in_after_base():
     assert [s.name for s in parse_line_stations(rows)] == ["디지털미디어시티", "마곡나루", "김포공항", "검암", "청라국제도시", "영종", "운서"]
 
 
-def test_branch_codes_still_excluded_and_line1_letters_excluded():
-    rows = [row("01호선", "수원", "P155", "1712"), row("01호선", "부평", "152", "1806"), row("02호선", "신답", "211-4", "0211"), row("수인분당선", "x", "K2-1", "9999")]
-    assert [s.name for s in parse_line_stations(rows)] == ["부평"]
+def test_branch_codes_follow_line_graph():
+    # 2단계: 1호선 갈래(P 코드)는 연결 데이터에 있으면 받고, 2호선 지선 역은 지선 노선 역으로만, 1단계 노선의 '-' 코드는 그대로 뺀다
+    rows = [row("01호선", "수원", "P155", "1713"), row("01호선", "가짜", "P999", "9998"), row("01호선", "부평", "152", "1806"),
+            row("02호선", "용답", "211-1", "0244"), row("수인분당선", "x", "K2-1", "9999")]
+    assert {(s.name, s.line) for s in parse_line_stations(rows)} == {("부평", "01호선"), ("수원", "01호선"), ("용답", "02호선 성수지선")}
 
 
 def test_unknown_line_with_letter_codes_excluded():
