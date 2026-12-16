@@ -85,3 +85,20 @@ async def test_open_meteo_rounds_coords_and_wraps_errors():
 
     with pytest.raises(WeatherUnavailable):
         await OpenMeteo(http=httpx.AsyncClient(transport=httpx.MockTransport(boom))).forecast(37.6, 127.0)
+
+
+async def test_open_meteo_error_names_the_exception_type():
+    # httpx 시간 초과는 메시지가 비어 있어 로그에 이유가 안 남았다(12/16 06:45 "날씨 실패(2642): ")
+    def timeout(req):
+        raise httpx.ReadTimeout("")
+
+    with pytest.raises(WeatherUnavailable) as e:
+        await OpenMeteo(http=httpx.AsyncClient(transport=httpx.MockTransport(timeout))).forecast(37.6, 127.0)
+    assert str(e.value) == "ReadTimeout"
+
+    def down(req):
+        raise httpx.ConnectError("down")
+
+    with pytest.raises(WeatherUnavailable) as e:
+        await OpenMeteo(http=httpx.AsyncClient(transport=httpx.MockTransport(down))).forecast(37.6, 127.0)
+    assert str(e.value) == "ConnectError: down"

@@ -101,4 +101,5 @@ class OpenMeteo:
             r.raise_for_status()
             return parse_open_meteo(r.json())
         except (httpx.HTTPError, ValueError) as e:
-            raise WeatherUnavailable(str(e)) from None
+            # httpx 시간 초과는 메시지가 비어 있어서 오류 종류를 함께 남긴다
+            raise WeatherUnavailable(f"{type(e).__name__}: {e}" if str(e) else type(e).__name__) from None
