@@ -18,7 +18,7 @@ import re
 from functools import cache
 from pathlib import Path
 
-from commute_mate.domain.stations import Station
+from commute_mate.domain.stations import Station, ahead_names  # noqa: F401 (ahead_names: 예전 위치에서도 쓰게)
 
 log = logging.getLogger(__name__)
 
@@ -80,25 +80,6 @@ def transfer_seconds(line1: str, station: str, line2: str) -> int | None:
     """환승 시간(초) = 데이터의 환승소요시간 + TRANSFER_BUFFER_S. 데이터에 없으면 None."""
     s = _times().get((_line(line1), _station(station), _line(line2)))
     return None if s is None else s + TRANSFER_BUFFER_S
-
-
-def ahead_names(stations: list[Station], board_cd: str, next_cd: str, from_cd: str, loop: bool) -> list[str]:
-    """board→next 방향으로 from_cd 다음 역부터의 역 이름. 비순환은 끝까지, 순환은 반 바퀴(len//2)까지."""
-    idx = {s.cd: i for i, s in enumerate(stations)}
-    bi, ni, fi = idx.get(board_cd), idx.get(next_cd), idx.get(from_cd)
-    if bi is None or ni is None or fi is None:
-        return []
-    n = len(stations)
-    step = 1 if (bi + 1) % n == ni else -1
-    out, j = [], fi
-    for _ in range(n // 2 if loop else n):
-        j += step
-        if loop:
-            j %= n
-        elif not 0 <= j < n:
-            break
-        out.append(stations[j].name)
-    return out
 
 
 def fast_transfer(line1: str, station: str, ahead: list[str], line2: str, line2_next: str) -> str | None:
