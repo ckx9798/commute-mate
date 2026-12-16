@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from commute_mate.domain.lines import line_label as _domain_line_label
 from commute_mate.clock import hhmm
 
 STATE_KO = {
@@ -24,8 +25,8 @@ NO_ROUTE = "먼저 경로를 등록해 주세요. /start 를 보내면 시작해
 
 
 def line_label(line: str) -> str:
-    """'06호선' → '6호선'. 다른 이름(신림선 등)은 그대로."""
-    return line.lstrip("0") if line[:1] == "0" else line
+    """'06호선' → '6호선', 새 노선은 안내 이름('김포도시철도' → '김포골드라인'). domain/lines.py와 같다."""
+    return _domain_line_label(line)
 
 
 def cb(sid: int, version: int, action: str) -> str:

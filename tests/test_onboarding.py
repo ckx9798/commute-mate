@@ -98,6 +98,12 @@ class FakeDirectory:
             raise SeoulUnavailable("ERROR-500")
         return self.coord_map.get(cd)
 
+    async def unsupported_lines(self, name):
+        return getattr(self, "unsupported", {}).get(name.strip().removesuffix("역"), [])
+
+    async def has_trains(self, line, path_cds):
+        return getattr(self, "trains", True)
+
 
 async def run(steps):
     ob = Onboarding(FakeDirectory())
@@ -356,3 +362,61 @@ async def test_location_outside_distance_steps_changes_nothing():
     draft, _, _ = await run(["신도림"])
     after, reply, route = await Onboarding(FakeDirectory()).location(draft, *NEAR)
     assert after == draft and route is None and not reply.close_kb
+
+
+
+# ---- 새 노선 1단계: 미지원 노선 안내, 저장 전 후보 확인, 노선 안내 이름 ----
+async def run_with(directory, steps):
+    ob = Onboarding(directory)
+    draft, reply, route = ob.start(), None, None
+    for inp in steps:
+        draft, reply, route = await ob.handle(draft, inp)
+    return draft, reply, route
+
+
+async def test_new_line_station_without_kric_says_unsupported():
+    d = FakeDirectory()
+    d.unsupported = {"수원": ["1호선"]}
+    _, reply, _ = await run_with(d, ["수원"])
+    assert "수원역은 아직 지원하지 않는 노선이에요 (1호선)" in reply.text
+
+
+async def test_unknown_name_still_says_not_found():
+    _, reply, _ = await run_with(FakeDirectory(), ["없는역이름"])
+    assert "역을 찾지 못했어요" in reply.text
+
+
+async def test_alight_on_unsupported_line_says_unsupported():
+    d = FakeDirectory()
+    d.unsupported = {"홍대입구": ["경의중앙선"]}
+    _, reply, _ = await run_with(d, ["신도림", "line:02호선", "dir:0233", "홍대입구"])
+    assert "홍대입구역은 아직 지원하지 않는 노선이에요 (경의중앙선)" in reply.text
+
+
+async def test_save_blocked_when_no_trains():
+    d = FakeDirectory()
+    d.trains = False
+    draft, reply, route = await run_with(d, [
+        "신도림", "line:02호선", "dir:0233", "구로디지털단지", "dist:600", "times:ok", "8:10", "days:weekdays", "base:3-5", "save",
+    ])
+    assert route is None and "바로 가는 열차가 없어요" in reply.text and draft["step"] != "done"
+
+
+async def test_save_waits_when_trains_unknown():
+    d = FakeDirectory()
+    d.trains = None
+    _, reply, route = await run_with(d, [
+        "신도림", "line:02호선", "dir:0233", "구로디지털단지", "dist:600", "times:ok", "8:10", "days:weekdays", "base:3-5", "save",
+    ])
+    assert route is None and "잠시 뒤" in reply.text
+
+
+async def test_kric_line_button_uses_label():
+    gimpo = Station("4929", "신도림", "699", "김포도시철도")  # 같은 이름 역이 두 노선에 있는 경우(가짜)
+
+    class TwoLines(FakeDirectory):
+        async def find(self, name):
+            return [s for s in LINE2 if s.name == "신도림"] + [gimpo]
+
+    _, reply, _ = await run_with(TwoLines(), ["신도림"])
+    assert ("김포골드라인", "line:김포도시철도") in reply.buttons[0] and ("2호선", "line:02호선") in reply.buttons[0]

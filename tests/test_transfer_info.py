@@ -52,3 +52,9 @@ def test_ahead_names_loop_is_half_circle():
 
 def test_fast_transfer_none_when_no_row():
     assert fast_transfer("02호선", "신림", ["봉천", "서울대입구"], "신림선", "당곡") is None
+
+
+def test_new_line_names_map_to_transfer_data_names():
+    # 서울시 LINE_NUM(김포도시철도, 신분당선)을 환승 자료의 이름(김포골드라인, 신분당)으로 맞춘다
+    assert transfer_seconds("05호선", "김포공항", "김포도시철도") is not None
+    assert transfer_seconds("02호선", "강남", "신분당선") is not None

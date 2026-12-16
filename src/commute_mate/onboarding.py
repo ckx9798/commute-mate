@@ -30,6 +30,7 @@ from commute_mate.domain.onboarding import (
     parse_weekdays,
     walk_run_from_distance,
 )
+from commute_mate.domain.lines import line_label
 from commute_mate.domain.stations import LOOP_LINES, Station, direction_to, find_station, neighbors, path_between
 from commute_mate.seoul.errors import SeoulUnavailable
 from commute_mate.transfer_info import ahead_names, fast_transfer, transfer_seconds
@@ -55,10 +56,19 @@ class Directory(Protocol):
     async def stations(self, line: str) -> list[Station]: ...
     async def inout(self, line: str, board_cd: str, next_cd: str) -> int | None: ...
     async def coords(self, cd: str) -> tuple[float, float] | None: ...
+    async def unsupported_lines(self, name: str) -> list[str]: ...
+    async def has_trains(self, line: str, path_cds: list[str]) -> bool | None: ...
 
 
-def _line_label(line: str) -> str:
-    return line.lstrip("0") if line[:1] == "0" else line
+_line_label = line_label
+
+NO_DIRECT_TRAIN = "이 구간은 시간표에 바로 가는 열차가 없어요. 다른 역을 골라 주세요."
+
+
+def _unsupported(name: str, labels: list[str]) -> Reply:
+    n = name.strip()
+    n = n if n.endswith("역") else f"{n}역"
+    return Reply(f"{n}은 아직 지원하지 않는 노선이에요 ({', '.join(labels)}). 다른 역을 보내 주세요.")
 
 
 def _mmss(sec: int) -> str:
@@ -171,6 +181,9 @@ class Onboarding:
     async def _on_board(self, d: dict, inp: str):
         found = await self.dir.find(inp)
         if not found:
+            labels = await self.dir.unsupported_lines(inp)
+            if labels:
+                return d, _unsupported(inp, labels), None
             return d, Reply(f"'{inp}' 역을 찾지 못했어요. 역 이름만 다시 보내 주세요. (예: 신도림)"), None
         d["board_name"] = found[0].name
         d["candidates"] = {s.line: s.cd for s in found}
@@ -232,6 +245,9 @@ class Onboarding:
         """하차역이 다른 호선이면 한 번 갈아타는 경로 후보를 만든다."""
         dests = [s for s in await self.dir.find(inp) if s.line != d["line"]]
         if not dests:
+            labels = await self.dir.unsupported_lines(inp)
+            if labels:
+                return d, _unsupported(inp, labels), None
             return d, Reply(f"'{inp}' 역을 찾지 못했어요. 역 이름을 다시 보내 주세요. (예: 강남)"), None
         loop1 = d["line"] in LOOP_LINES
         options, behind, failed = [], False, None
@@ -401,8 +417,17 @@ class Onboarding:
         tag = await self.dir.inout(d["line"], d["board_cd"], d["next_cd"])
         leg2 = d.get("leg2")
         tag2 = await self.dir.inout(leg2["line"], leg2["board_cd"], leg2["next_cd"]) if leg2 and tag is not None else None
+        retry = Reply("시간표에서 방향을 확인하지 못했어요. 잠시 뒤 '저장'을 다시 눌러 주세요.", [[("저장", "save"), ("처음부터", "restart")]])
         if tag is None or (leg2 and tag2 is None):
-            return d, Reply("시간표에서 방향을 확인하지 못했어요. 잠시 뒤 '저장'을 다시 눌러 주세요.", [[("저장", "save"), ("처음부터", "restart")]]), None
+            return d, retry, None
+        # 새 노선 구간은 시간표에 바로 가는 열차가 있는지 본다(1~9호선은 바로 True)
+        legs = [(d["line"], d["stations"])] + ([(leg2["line"], leg2["stations"])] if leg2 else [])
+        for line, stations in legs:
+            ok = await self.dir.has_trains(line, [x["cd"] for x in stations])
+            if ok is None:
+                return d, retry, None
+            if not ok:
+                return d, Reply(NO_DIRECT_TRAIN, [[("처음부터", "restart")]]), None
         route = {
             "line": d["line"],
             "board_cd": d["board_cd"],

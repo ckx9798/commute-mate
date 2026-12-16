@@ -90,6 +90,12 @@ class FakeDirectory:
     async def coords(self, cd):
         return {"0234": (37.508961, 126.891084)}.get(cd)  # 신도림
 
+    async def unsupported_lines(self, name):
+        return []
+
+    async def has_trains(self, line, path_cds):
+        return True
+
 
 ROUTE = {
     "line": "02호선", "board_cd": "0234", "next_cd": "0233", "alight_cd": "0230", "inout_tag": 1, "updn_line": "0",
