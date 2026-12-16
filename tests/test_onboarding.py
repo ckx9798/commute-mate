@@ -439,6 +439,7 @@ def graph_stations(line: str) -> list[Station]:
 
 G1 = graph_stations("01호선")
 G2S = graph_stations("02호선 신정지선")
+GGC = graph_stations("경춘선")
 G2 = [Station(f"0{fr}", {234: "신도림", 233: "대림", 222: "강남", 235: "문래"}.get(fr, f"역{fr}"), str(fr), "02호선") for fr in range(201, 244)]
 C1 = {s.name: s.cd for s in G1}
 
@@ -450,10 +451,10 @@ class BranchDirectory(FakeDirectory):
 
     async def find(self, name):
         from commute_mate.domain.stations import bare_name
-        return [s for s in G1 + G2 + G2S if bare_name(s.name) == bare_name(name)]
+        return [s for s in G1 + G2 + G2S + GGC if bare_name(s.name) == bare_name(name)]
 
     async def stations(self, line):
-        return {"01호선": G1, "02호선": G2, "02호선 신정지선": G2S}[line]
+        return {"01호선": G1, "02호선": G2, "02호선 신정지선": G2S, "경춘선": GGC}[line]
 
     async def has_trains(self, line, path_cds, inout=0):
         self.trains_calls.append((line, path_cds[0], path_cds[-1], inout))
@@ -499,3 +500,10 @@ async def test_spur_transfer_at_shindorim():
     draft, reply, route = await run_with(d, ["까치산", f"dir:{next(s.cd for s in G2S if s.name == '신정네거리')}", "강남", "xfer:0"] + SAVE_STEPS)
     assert route["line"] == "02호선 신정지선" and route["board_cd"] == kkachisan
     assert route["leg2"]["line"] == "02호선" and route["leg2"]["xfer_src"] == "data" and route["leg2"]["transfer_s"] == 68 + 60
+
+
+async def test_junction_hint_skipped_when_next_is_the_end():
+    # 상봉(경춘): 광운대는 바로 끝 역이라 "광운대 방면 (광운대)"로 겹쳐 쓰지 않는다
+    c = {s.name: s.cd for s in GGC}
+    _, reply, _ = await run_with(BranchDirectory(), ["상봉"])
+    assert reply.buttons == [[("중랑 방면 (청량리)", f"dir:{c['중랑']}")], [("망우 방면 (춘천)", f"dir:{c['망우']}")], [("광운대 방면", f"dir:{c['광운대']}")]]

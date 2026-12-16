@@ -102,7 +102,7 @@ class Onboarding:
             return Reply("어느 호선을 타세요?", [[(_line_label(l), f"line:{l}") for l in draft["lines"]]])
         if step == "direction":
             nbrs = draft["neighbors"]
-            if any(n.get("end") for n in nbrs):  # 갈림역: 버튼마다 끝 역, 한 줄에 하나
+            if len(nbrs) >= 3:  # 갈림역: 버튼마다 끝 역, 한 줄에 하나
                 buttons = [[(f"{n['name']} 방면 ({n['end']})" if n.get("end") else f"{n['name']} 방면", f"dir:{n['cd']}")] for n in nbrs]
             else:
                 buttons = [[(f"{n['name']} 방면", f"dir:{n['cd']}") for n in nbrs]]
@@ -209,8 +209,11 @@ class Onboarding:
         d["board_cd"] = d["candidates"][line]
         m = await self._map(line)
         nbrs = m.neighbors(d["board_cd"])
-        junction = len(nbrs) >= 3  # 갈림역(구로 등)은 버튼에 그 방향 끝 역을 붙인다
-        d["neighbors"] = [{"cd": s.cd, "name": s.name, **({"end": m.end_name(d["board_cd"], s.cd)} if junction else {})} for s in nbrs]
+        junction = len(nbrs) >= 3  # 갈림역(구로 등)은 버튼에 그 방향 끝 역을 붙인다. 다음 역이 바로 끝 역이면 붙이지 않는다
+        d["neighbors"] = []
+        for s in nbrs:
+            end = m.end_name(d["board_cd"], s.cd) if junction else None
+            d["neighbors"].append({"cd": s.cd, "name": s.name, **({"end": end} if end and end != s.name else {})})
         if not d["neighbors"]:
             d["step"] = "board"
             return d, Reply("이 역은 아직 지원하지 않아요(지선 역일 수 있어요). 다른 역을 보내 주세요."), None
