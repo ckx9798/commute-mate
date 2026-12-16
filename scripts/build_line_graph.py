@@ -7,7 +7,9 @@
    KRIC 순서 번호(stinConsOrdr)로 정렬한다.
 3. KRIC 역 순서로 검증한다: 연결의 순서 번호 차이가 1이 아니면 출력, 연결 데이터에 빠진 서울시 역은 오류,
    KRIC에만 있는 역은 출력.
-4. KRIC 시간표를 쓰는 노선(경의선·경춘선)은 KRIC 역 순서 API가 주는 (운영기관, 노선, 역 코드)를 kric_stations.csv에 합치고,
+4. 서울시 시간표 노선의 갈래 구간(줄기 밖 구간)은 KRIC 시간표로 연결마다 같은 열차의 최대 초를 재서, 최대 + 60초(30초 올림)가
+   180초를 넘는 연결만 edge_s에 둔다(광명 셔틀 금천구청→광명 5분 등. 기존 본선 연결은 넣지 않아 지금 한도 그대로).
+5. KRIC 시간표를 쓰는 노선(경의선·경춘선)은 KRIC 역 순서 API가 주는 (운영기관, 노선, 역 코드)를 kric_stations.csv에 합치고,
    평일 시간표가 0건인 역과 seg_s 제안(연결마다 같은 열차의 최대 초 + 60, 30초 올림)을 출력한다.
 
 실행: .venv/bin/python scripts/build_line_graph.py
@@ -99,17 +101,24 @@ def build_segments(spec: dict, rows: list[dict], order: dict[str, int]) -> list[
     return [[{"cd": str(r["STATION_CD"]), "name": str(r["STATION_NM"]).strip()} for r in s] for s in segs]
 
 
-def max_segment(segs: list[list[dict]], tt: dict[str, list]) -> int:
+def edge_max(a: str, b: str, tt: dict[str, list]) -> int:
+    """두 이웃 역 사이 같은 열차의 최대 초(양방향)."""
     best = 0
-    for seg in segs:
-        for a, b in zip(seg, seg[1:]):
-            sa, sb = {s.train_no: s for s in tt.get(a["cd"], [])}, {s.train_no: s for s in tt.get(b["cd"], [])}
-            for no in sa.keys() & sb.keys():
-                x, y = sa[no], sb[no]
-                for dep, arr in ((x.dep, y.arr or y.dep), (y.dep, x.arr or x.dep)):
-                    if dep and arr and 0 < arr - dep < 1800:
-                        best = max(best, arr - dep)
+    sa, sb = {s.train_no: s for s in tt.get(a, [])}, {s.train_no: s for s in tt.get(b, [])}
+    for no in sa.keys() & sb.keys():
+        x, y = sa[no], sb[no]
+        for dep, arr in ((x.dep, y.arr or y.dep), (y.dep, x.arr or x.dep)):
+            if dep and arr and 0 < arr - dep < 1800:
+                best = max(best, arr - dep)
     return best
+
+
+def max_segment(segs: list[list[dict]], tt: dict[str, list]) -> int:
+    return max((edge_max(a["cd"], b["cd"], tt) for seg in segs for a, b in zip(seg, seg[1:])), default=0)
+
+
+def round_up(sec: int) -> int:
+    return math.ceil((sec + 60) / 30) * 30
 
 
 async def main() -> None:
@@ -151,6 +160,23 @@ async def main() -> None:
             if only_kric:
                 print(f"  KRIC에만 있는 역: {only_kric}")
             graph[line] = {"base": spec.get("base"), "segments": segs}
+            if not spec.get("kric_timetable"):  # 서울시 시간표 노선: 갈래 구간 연결의 실측 한도
+                trunk_cds = {s["cd"] for s in (segs[len([b for b in spec["branches"] if b[2]])] if spec["trunk"] else [])}
+                tt, edge_s = {}, {}
+                for seg in segs:
+                    if spec["trunk"] and {s["cd"] for s in seg} <= trunk_cds:
+                        continue
+                    for s in seg:
+                        c = code.get(norm(s["name"]))
+                        if s["cd"] not in tt and c is not None:
+                            d = await kric_get(http, TIMETABLE, {"serviceKey": key, "format": "json", "railOprIsttCd": c[0], "lnCd": c[1], "stinCd": c[2], "dayCd": "8"})
+                            tt[s["cd"]] = parse_kric_timetable(d.get("body") if isinstance(d.get("body"), list) else [])
+                    for a, b in zip(seg, seg[1:]):
+                        m = edge_max(a["cd"], b["cd"], tt)
+                        if m and round_up(m) > 180:
+                            edge_s["|".join(sorted((a["cd"], b["cd"])))] = round_up(m)
+                graph[line]["edge_s"] = edge_s
+                print(f"  갈래 연결 한도(180초 초과): " + (", ".join(f"{k} {v}" for k, v in edge_s.items()) or "없음"))
             if spec.get("kric_timetable"):
                 tt, zero = {}, []
                 for seg in segs:
@@ -169,14 +195,15 @@ async def main() -> None:
                             zero.append(s["name"])
                         kric_rows[s["cd"]] = {"station_cd": s["cd"], "line": line, "name": s["name"], "op": c[0], "ln": c[1], "stin": c[2]}
                 seg_max = max_segment(segs, tt)
-                print(f"  평일 시간표 0건: {zero or '없음'}, 정거장 최대 {seg_max}초 → seg_s 제안 {math.ceil((seg_max + 60) / 30) * 30}")
+                print(f"  평일 시간표 0건: {zero or '없음'}, 정거장 최대 {seg_max}초 → seg_s 제안 {round_up(seg_max)}")
     await seoul.http.aclose()
     if errors:
         raise SystemExit(f"오류 {errors}건: 파일을 쓰지 않았어요")
     lines = ["{"]
     for i, (line, g) in enumerate(graph.items()):
         segs = ",\n    ".join(json.dumps([[s["cd"], s["name"]] for s in seg], ensure_ascii=False) for seg in g["segments"])
-        lines.append(f'  {json.dumps(line, ensure_ascii=False)}: {{"base": {json.dumps(g["base"], ensure_ascii=False)}, "segments": [\n    {segs}\n  ]}}' + ("," if i < len(graph) - 1 else ""))
+        edge = f', "edge_s": {json.dumps(g["edge_s"], ensure_ascii=False, sort_keys=True)}' if "edge_s" in g else ""
+        lines.append(f'  {json.dumps(line, ensure_ascii=False)}: {{"base": {json.dumps(g["base"], ensure_ascii=False)}, "segments": [\n    {segs}\n  ]{edge}}}' + ("," if i < len(graph) - 1 else ""))
     lines.append("}")
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"{OUT.relative_to(ROOT)}: {len(graph)}개 노선")

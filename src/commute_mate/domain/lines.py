@@ -70,7 +70,8 @@ _OTHER_LABELS = {"경의선": "경의중앙선"}  # 지원하지 않는 노선�
 
 @cache
 def line_graph() -> dict[str, dict]:
-    """{노선: {"base": 서울시 LINE_NUM 또는 None, "segments": [[[STATION_CD, 이름], ...], ...]}}. 파일이 없으면 빈 값."""
+    """{노선: {"base": 서울시 LINE_NUM 또는 None, "segments": [[[STATION_CD, 이름], ...], ...], "edge_s": {"코드|코드": 초}}}.
+    파일이 없으면 빈 값."""
     try:
         return json.loads(GRAPH_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -106,6 +107,15 @@ def line_label(line: str) -> str:
 def seg_seconds(line: str) -> int:
     k = KRIC_LINES.get(line)
     return k.seg_s if k else MAX_SEGMENT_S
+
+
+def path_limit_s(line: str, path_cds: list[str]) -> int:
+    """후보 열차 판정의 하차역까지 한도(초): 연결마다 노선 한도(seg_seconds)를 더하되, 연결 데이터의 edge_s(갈래 구간의
+    실측 최대 + 60초, 180초를 넘는 연결만)가 있으면 그 값. 기존 본선 연결은 edge_s가 없어 지금과 같다."""
+    edges = (line_graph().get(line) or {}).get("edge_s") or {}
+    seg = seg_seconds(line)
+    total = sum(edges.get("|".join(sorted((a, b))), seg) for a, b in zip(path_cds, path_cds[1:]))
+    return max(total, seg)
 
 
 def realtime_name(line: str) -> str | None:

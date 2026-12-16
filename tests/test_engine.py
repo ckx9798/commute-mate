@@ -1252,3 +1252,11 @@ async def test_kric_branch_passing_train_uses_both_previous_stations(monkeypatch
     eng, _ = branch_engine(branch_route("경의선", "가좌", "홍대입구", "서강대"), sched)
     ctx = await eng._ctx(USER, date(2026, 12, 9))
     assert [x.train_no for x in ctx.cands] == ["K10"]
+
+
+async def test_branch_edge_limits_keep_slow_shuttle_candidate():
+    c = GC["01호선"]
+    sched = {c["신도림"]: [TrainStop("K7001", H(5, 33), H(5, 33, 30))], c["광명"]: [TrainStop("K7001", H(5, 51), None)]}
+    eng, _ = branch_engine(branch_route("01호선", "신도림", "구로", "광명"), sched)
+    ctx = await eng._ctx(USER, date(2026, 12, 9))
+    assert ctx is not None and [x.train_no for x in ctx.cands] == ["K7001"]

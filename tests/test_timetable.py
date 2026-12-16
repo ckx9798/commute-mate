@@ -122,6 +122,14 @@ def test_candidates_seg_limit_per_line():
     assert [c.train_no for c in candidates(board, alight, 1, seg_s=480)] == ["X1"]
 
 
+def test_candidates_limit_s_overrides_segment_limit():
+    # 2단계: 갈래 구간은 연결별 한도의 합을 쓴다(신도림→광명 5정거장 1050초, 광명 셔틀 금천구청→광명 5분)
+    board = [TrainStop("K7001", 8 * 3600, 8 * 3600 + 30)]
+    alight = [TrainStop("K7001", 8 * 3600 + 30 + 1050, None)]
+    assert candidates(board, alight, 5) == []
+    assert [c.train_no for c in candidates(board, alight, 5, limit_s=1200)] == ["K7001"]
+
+
 def test_turnaround_same_number_not_candidate():
     # 광교중앙(B) → 상현(A) 방향. SSA02는 08:00에 B를 지나 광교로 갔다가 되돌아와 08:11에 B, 08:13에 A(신분당은 번호를 다시 쓴다)
     def H(h, m):

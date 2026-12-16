@@ -430,3 +430,11 @@ async def test_kric_empty_answer_keeps_old_cache():
     st0.db.execute("UPDATE timetable_cache SET fetched_at='2026-01-01T00:00:00+00:00'")
     k.rows = {}
     assert [s.train_no for s in await t.stops(YATAP, 1, 1)] == ["K6056"]
+
+
+async def test_has_trains_branch_edge_limits():
+    # 광명 셔틀: 신도림 → 광명 5정거장에 1050초(12/16 KRIC K7001). 정거장당 180초면 거절됐다
+    names = ["신도림", "구로", "가산디지털단지", "독산", "금천구청", "광명"]
+    path = [gcd("01호선", n) for n in names]
+    _, _, d = branch_dir({(path[0], 2): [tt_row("K7001", "05:33:00", "05:33:30")], (path[-1], 2): [tt_row("K7001", "05:51:00", "05:51:30")]})
+    assert await d.has_trains("01호선", path, inout=2) is True

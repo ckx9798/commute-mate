@@ -1,4 +1,4 @@
-from commute_mate.domain.lines import KRIC_LINES, base_line, graph_codes, line_label, realtime_name, seg_seconds, virtual_lines
+from commute_mate.domain.lines import KRIC_LINES, base_line, graph_codes, line_graph, line_label, path_limit_s, realtime_name, seg_seconds, virtual_lines
 from commute_mate.domain.stations import parse_line_stations
 
 
@@ -62,3 +62,24 @@ def test_graph_codes_cover_line_in_segment_order():
     assert len(cds) == len(set(cds)) == 102  # 서울시 1호선 역 수(12/16)
     assert cds[:4] == ["1919", "1918", "1917", "1916"]  # 연천 → 소요산이 먼저
     assert graph_codes("03호선") == []
+
+
+def _cd(line, name):
+    return next(cd for seg in line_graph()[line]["segments"] for cd, n in seg if n == name)
+
+
+def test_path_limit_trunk_unchanged():
+    # 기존 1호선 본선 경로(부평 → 소사 5정거장)는 지금처럼 정거장당 180초
+    names = ["부평", "부개", "송내", "중동", "부천", "소사"]
+    assert path_limit_s("01호선", [_cd("01호선", n) for n in names]) == 5 * 180
+    assert path_limit_s("02호선", ["0234", "0233", "0232"]) == 2 * 180
+    assert path_limit_s("수인분당선", ["a", "b", "c"]) == 2 * 360
+
+
+def test_path_limit_branch_edges_use_measured_time():
+    # 12/16 KRIC 실측: 신도림→광명 K7001 1050초, 수원→서동탄 S401 870초, 동두천→연천 K952 1140초
+    def lim(*names):
+        return path_limit_s("01호선", [_cd("01호선", n) for n in names])
+    assert lim("신도림", "구로", "가산디지털단지", "독산", "금천구청", "광명") > 1050
+    assert lim("수원", "세류", "병점", "서동탄") > 870
+    assert lim("동두천", "소요산", "청산", "전곡", "연천") > 1140

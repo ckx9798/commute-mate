@@ -135,19 +135,21 @@ def candidates(
     seg_s: int = MAX_SEGMENT_S,
     nxt: list[TrainStop] | None = None,
     prev: list[TrainStop] | None = None,
+    limit_s: int | None = None,
 ) -> list[Candidate]:
     """승차역에서 출발하고, 같은 운행으로 하차역에 도착하는 열차들. seg_s는 역당 한도(새 노선은 노선별, domain/lines.py).
     nxt·prev는 KRIC 노선(양방향이 한 목록)에서만 준다:
     - nxt(진행 방향 다음 역): 승차역을 떠나 seg_s 안에 닿는 열차만. 신분당처럼 같은 방향 회차마다 번호를 다시 쓰면
       반대 방향 열차가 다음 회차로 하차역 한도 안에 들 수 있다(12/16 최종 리뷰: 상현→강남 후보의 45%)
     - prev(진행 방향 바로 앞 역): 승차역 행에 도착 시각이 없고 앞 역을 seg_s 안에 방금 지났으면 통과(급행·직통)로 뺀다.
-      앞 역에 없으면 시발역이라 남긴다"""
+      앞 역에 없으면 시발역이라 남긴다
+    limit_s: 하차역까지 한도(초). 주면 n_segments × seg_s 대신 쓴다(갈래 구간의 연결별 한도 합, domain/lines.path_limit_s)"""
     by_train: dict[str, list[TrainStop]] = {}
     for s in alight:
         if s.arr is not None:
             by_train.setdefault(s.train_no, []).append(s)
     reach, passed = _times(nxt, arrive=True), _times(prev, arrive=False)
-    limit = max(1, n_segments) * seg_s
+    limit = limit_s if limit_s is not None else max(1, n_segments) * seg_s
     out: list[Candidate] = []
     for b in board:
         if b.dep is None:

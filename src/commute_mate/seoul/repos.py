@@ -6,10 +6,10 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from commute_mate.domain.linemap import LineMap, build_line_map
-from commute_mate.domain.lines import KRIC_LINES, base_line, line_graph, line_label, seg_seconds
+from commute_mate.domain.lines import KRIC_LINES, base_line, line_graph, line_label, path_limit_s, seg_seconds
 from commute_mate.domain.onboarding import inout_from_timetables
 from commute_mate.domain.stations import Station, bare_name, parse_line_stations, parse_station_coords
-from commute_mate.domain.timetable import MAX_SEGMENT_S, TrainStop, candidates, kric_day_codes, parse_kric_timetable, parse_station_timetable
+from commute_mate.domain.timetable import TrainStop, candidates, kric_day_codes, parse_kric_timetable, parse_station_timetable
 from commute_mate.kric import kric_code
 from commute_mate.seoul.errors import SeoulUnavailable
 
@@ -196,7 +196,7 @@ class StationDirectory:
                 prev = [x for cd in (t.prev_cds if t else []) for x in await self.timetables.stops(cd, 1, 0)]
             except SeoulUnavailable:
                 return None
-            return bool(candidates(board, alight, len(path_cds) - 1, seg_seconds(line), nxt=nxt, prev=prev))
+            return bool(candidates(board, alight, len(path_cds) - 1, seg_seconds(line), nxt=nxt, prev=prev, limit_s=path_limit_s(line, path_cds)))
         if line not in line_graph():
             return True
         try:
@@ -206,4 +206,4 @@ class StationDirectory:
             return None
         if not board or not alight:
             return None
-        return bool(candidates(board, alight, len(path_cds) - 1, MAX_SEGMENT_S))
+        return bool(candidates(board, alight, len(path_cds) - 1, limit_s=path_limit_s(line, path_cds)))

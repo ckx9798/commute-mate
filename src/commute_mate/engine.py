@@ -29,7 +29,7 @@ from commute_mate.clock import Clock, hhmm, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import TOLERANCE_S, Pace, TrainETA, auto_train, pace
 from commute_mate.domain.onboarding import DAYS, MAX_HOME_M, parse_minutes, parse_walk_run, parse_weekdays, walk_run_from_distance
-from commute_mate.domain.lines import KRIC_LINES, realtime_name, seg_seconds
+from commute_mate.domain.lines import KRIC_LINES, path_limit_s, realtime_name, seg_seconds
 from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, reached_index
 from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
 from commute_mate.domain.linemap import build_line_map
@@ -280,6 +280,7 @@ class Engine:
                 await self._dev("timetable", f"시간표 조회 실패({cd}): {e}")
         cands = candidates(
             schedules.get(path[0], []), schedules.get(path[-1], []), len(path) - 1, seg_seconds(lr["line"]),
+            limit_s=path_limit_s(lr["line"], path),
             nxt=schedules.get(path[1], []) if kric_line else None,
             prev=[x for cd in travel.prev_cds for x in schedules.get(cd, [])] if kric_line else None,
         )
