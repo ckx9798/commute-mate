@@ -65,6 +65,37 @@ def parse_station_timetable(rows: list[dict]) -> list[TrainStop]:
     return stops
 
 
+def parse_kric_hms(text: str | None) -> int | None:
+    """KRIC 시각 'HHMMSS'. 공백·'0'·빈 값은 시각 없음(시발·종착). 04:00 전은 자정을 넘긴 운행으로 +24시간."""
+    t = (text or "").strip()
+    if not t.isdigit() or int(t) == 0:
+        return None
+    t = t.zfill(6)
+    h, mi, sec = int(t[:2]), int(t[2:4]), int(t[4:6])
+    if len(t) != 6 or h > 27 or mi > 59 or sec > 59:
+        return None
+    secs = h * 3600 + mi * 60 + sec
+    return secs + 24 * 3600 if secs < SERVICE_DAY_START else secs
+
+
+def parse_kric_timetable(rows: list[dict]) -> list[TrainStop]:
+    """KRIC 역별 시간표(trnNo, arvTm, dptTm). 한 역의 양방향이 한 목록으로 온다(설계 §4: 나누지 않는다)."""
+    stops: list[TrainStop] = []
+    for r in rows:
+        train = str(r.get("trnNo") or "").strip()
+        arr, dep = parse_kric_hms(r.get("arvTm")), parse_kric_hms(r.get("dptTm"))
+        if not train or (arr is None and dep is None):
+            continue
+        stops.append(TrainStop(train, arr, dep))
+    stops.sort(key=lambda s: s.ref)
+    return stops
+
+
+def kric_day_codes(week: int) -> list[str]:
+    """week_tag → KRIC 요일 코드(평일 8, 토요일 7, 휴일 9). 토요일은 0건인 노선이 많아 휴일을 다음 후보로 둔다(12/16 조회)."""
+    return {1: ["8"], 2: ["7", "9"]}.get(week, ["9"])
+
+
 def week_tag(d: date) -> int:
     """시간표 API WEEK_TAG: 평일 1, 토요일 2, 일요일·공휴일 3."""
     if d.weekday() == 6 or d in _KR_HOLIDAYS:
@@ -86,13 +117,13 @@ class Candidate:
         return f"{self.train_no}@{self.board_dep}"
 
 
-def candidates(board: list[TrainStop], alight: list[TrainStop], n_segments: int) -> list[Candidate]:
-    """승차역에서 출발하고, 같은 운행으로 하차역에 도착하는 열차들."""
+def candidates(board: list[TrainStop], alight: list[TrainStop], n_segments: int, seg_s: int = MAX_SEGMENT_S) -> list[Candidate]:
+    """승차역에서 출발하고, 같은 운행으로 하차역에 도착하는 열차들. seg_s는 역당 한도(새 노선은 노선별, domain/lines.py)."""
     by_train: dict[str, list[TrainStop]] = {}
     for s in alight:
         if s.arr is not None:
             by_train.setdefault(s.train_no, []).append(s)
-    limit = max(1, n_segments) * MAX_SEGMENT_S
+    limit = max(1, n_segments) * seg_s
     out: list[Candidate] = []
     for b in board:
         if b.dep is None:

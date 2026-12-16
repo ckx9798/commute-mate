@@ -91,3 +91,42 @@ def test_candidates_same_number_twice_a_day_both_kept():
     alight = [TrainStop("2138", H(8, 36), None), TrainStop("2138", H(17, 24), None)]
     c = candidates(board, alight, n_segments=12)
     assert [x.board_dep for x in c] == [H(8, 12, 30), H(17, 0, 30)]
+
+
+# ---- KRIC 시간표 (새 노선 1단계) ----
+from commute_mate.domain.timetable import kric_day_codes, parse_kric_timetable  # noqa: E402
+
+
+def test_parse_kric_timetable_handles_blanks_zero_and_midnight():
+    rows = [
+        {"trnNo": "K6056", "arvTm": "080000", "dptTm": "080030"},
+        {"trnNo": "K1", "arvTm": "  ", "dptTm": "053000"},
+        {"trnNo": "K2", "arvTm": "001500", "dptTm": "0"},
+        {"trnNo": "", "arvTm": "080000", "dptTm": "080030"},
+        {"trnNo": "K3", "arvTm": None, "dptTm": " "},
+    ]
+    stops = parse_kric_timetable(rows)
+    assert [(s.train_no, s.arr, s.dep) for s in stops] == [
+        ("K1", None, 5 * 3600 + 30 * 60), ("K6056", 8 * 3600, 8 * 3600 + 30), ("K2", 24 * 3600 + 15 * 60, None),
+    ]
+
+
+def test_kric_day_codes():
+    assert kric_day_codes(1) == ["8"] and kric_day_codes(2) == ["7", "9"] and kric_day_codes(3) == ["9"]
+
+
+def test_candidates_seg_limit_per_line():
+    board = [TrainStop("X1", 8 * 3600, 8 * 3600 + 30)]
+    alight = [TrainStop("X1", 8 * 3600 + 30 + 420, None)]  # 한 정거장 7분(GTX-A)
+    assert candidates(board, alight, 1) == []
+    assert [c.train_no for c in candidates(board, alight, 1, seg_s=480)] == ["X1"]
+
+
+def test_turnaround_same_number_not_candidate():
+    # 광교중앙(B) → 상현(A) 방향. SSA02는 08:00에 B를 지나 광교로 갔다가 되돌아와 08:11에 B, 08:13에 A(신분당은 번호를 다시 쓴다)
+    def H(h, m):
+        return h * 3600 + m * 60
+
+    board = [TrainStop("SSA02", H(8, 0), H(8, 0) + 30), TrainStop("SSA02", H(8, 11), H(8, 11) + 30)]
+    alight = [TrainStop("SSA02", H(8, 13), H(8, 13) + 30)]
+    assert [c.board_dep for c in candidates(board, alight, 1, seg_s=480)] == [H(8, 11) + 30]
