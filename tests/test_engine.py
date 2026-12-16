@@ -484,9 +484,8 @@ async def test_next_train_during_transfer(xenv):
     assert session(store).target_key.startswith("4003@")
 
 
-async def test_second_leg_uses_its_own_line_realtime(xenv, monkeypatch):
-    # 12/16 결정으로 실제 신림선은 실시간을 끈다(번호가 안 이어짐). 이 테스트는 '2구간이 자기 노선 실시간을 쓴다'를 보므로 켜고 돌린다
-    monkeypatch.setitem(KRIC_LINES, "신림선", dc_replace(KRIC_LINES["신림선"], realtime="신림선"))
+async def test_second_leg_uses_its_own_line_realtime(xenv):
+    # 신림선 실시간은 12/16 저녁부터 켬(번호 규칙). 이 테스트의 가짜 번호 40xx는 규칙 밖이라 그대로 맞춘다
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
     clock.set(kst(2026, 12, 9, 8, 5))
@@ -1111,8 +1110,10 @@ async def test_list_send_unknown_is_not_duplicated(env):
 
 
 # ---- 새 노선 1단계: 실시간 없는 노선, 실시간 이름, 노선별 역당 한도 ----
-async def test_no_realtime_line_never_fetches_positions(xenv):
-    eng, store, msgr, clock, pos = xenv  # 2구간 신림선: 실시간 끔(KRIC_LINES realtime None)
+async def test_no_realtime_line_never_fetches_positions(xenv, monkeypatch):
+    # 2구간 신림선을 실시간 끔으로 두고 본다(실제 신림선은 12/16 저녁부터 켬, 끈 노선의 동작을 보는 테스트)
+    monkeypatch.setitem(KRIC_LINES, "신림선", dc_replace(KRIC_LINES["신림선"], realtime=None))
+    eng, store, msgr, clock, pos = xenv
     clock.set(kst(2026, 12, 9, 8, 5))
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 40))
@@ -1149,8 +1150,9 @@ async def test_ctx_kric_line_excludes_passing_train(xenv):
 
 
 async def test_ctx_no_realtime_kric_line_fetches_one_upstream(xenv, monkeypatch):
-    # 최종 리뷰 I1: 실시간을 끈 새 노선은 앞쪽 역을 하나만(통과 판정용) 받는다
+    # 최종 리뷰 I1: 실시간을 끈 새 노선은 앞쪽 역을 하나만(통과 판정용) 받는다(신림선은 12/16 저녁부터 실시간 켬이라 끄고 본다)
     eng, store, msgr, clock, pos = xenv
+    monkeypatch.setitem(KRIC_LINES, "신림선", dc_replace(KRIC_LINES["신림선"], realtime=None))
     ctx = await eng._ctx(USER, date(2026, 12, 9), 1)
     assert set(ctx.schedules) == {"4406", "4407", "4408", "4405"}
     eng._ctxs.clear()
@@ -1261,3 +1263,22 @@ async def test_branch_edge_limits_keep_slow_shuttle_candidate():
     eng, _ = branch_engine(branch_route("01호선", "신도림", "구로", "광명"), sched)
     ctx = await eng._ctx(USER, date(2026, 12, 9))
     assert ctx is not None and [x.train_no for x in ctx.cands] == ["K7001"]
+
+
+
+async def test_second_leg_realtime_number_rule(xenv):
+    # 실제 신림선 번호 체계: 시간표 S1102 ↔ 실시간 1204(짝수 → S1 + 04÷2). 규칙으로 이어 탑승 처리
+    eng, store, msgr, clock, pos = xenv
+    for cd, stops in eng.timetables.sched.items():
+        eng.timetables.sched[cd] = [dc_replace(x, train_no="S1102") if x.train_no == "4002" else x for x in stops]
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    pos.fail = False
+    pos.by_line["신림선"] = []
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 30, 45))
+    pos.by_line["신림선"] = [{"updnLine": "0", "statnId": "1077000406", "statnNm": "신림", "trainNo": "1204", "trainSttus": "2", "recptnDt": "2026-12-09 08:30:40"}]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 31, 15))
+    s = session(store)
+    assert s.state is State.RIDING and s.leg == 1 and s.train_key.startswith("S1102@")

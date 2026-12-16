@@ -388,7 +388,7 @@ class Engine:
             return
         self.store.record_api(day, "position", True)
         ctx.last_ok = now
-        for o in observations_from_positions(rows, ctx.stations, ctx.leg["updn_line"], ctx.sdate):
+        for o in observations_from_positions(rows, ctx.stations, ctx.leg["updn_line"], ctx.sdate, line=ctx.leg["line"]):
             ctx.model.add(o)
             self.store.add_observation(day, o.train_no, o.statn_cd, o.status, o.at)
 

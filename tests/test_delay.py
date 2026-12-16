@@ -175,3 +175,19 @@ def test_statn_cd_for_alias_and_station_suffix():
     st = [Station("9005", "서울", "X106", "GTX-A"), Station("1510", "세종대왕릉", "K419", "경강선")]
     assert statn_cd_for("1032000351", "서울역", st) == "9005"
     assert statn_cd_for("1081000000", "세종왕릉", st) == "1510"
+
+
+
+def test_positions_apply_line_number_rule():
+    st = [Station("4705", "가오리", "944", "우이신설경전철"), Station("4706", "화계", "945", "우이신설경전철")]
+    rows = [{"updnLine": "1", "statnId": "1092004705", "statnNm": "가오리", "trainNo": "1321", "trainSttus": "2", "recptnDt": "2026-12-16 18:00:10"}]
+    obs = observations_from_positions(rows, st, updn_line="1", service_date=date(2026, 12, 16), line="우이신설경전철")
+    assert [o.train_no for o in obs] == ["1322"]
+    assert [o.train_no for o in observations_from_positions(rows, st, updn_line="1", service_date=date(2026, 12, 16))] == ["1321"]
+
+
+def test_station_name_with_dot_and_space_matches():
+    # 실시간은 '4.19 민주묘지', 서울시 역 목록은 '4·19민주묘지'(12/16 저녁 우이신설 관측 6건이 역을 못 찾음)
+    from commute_mate.domain.delay import statn_cd_for
+    st = [Station("4703", "4·19민주묘지", "943", "우이신설경전철"), Station("4704", "가오리", "944", "우이신설경전철")]
+    assert statn_cd_for("1092004703", "4.19 민주묘지", st) == "4703"

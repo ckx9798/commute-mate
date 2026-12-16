@@ -1,4 +1,4 @@
-from commute_mate.domain.lines import KRIC_LINES, base_line, graph_codes, line_graph, line_label, path_limit_s, realtime_name, seg_seconds, virtual_lines
+from commute_mate.domain.lines import KRIC_LINES, base_line, graph_codes, line_graph, line_label, path_limit_s, realtime_name, realtime_train_no, seg_seconds, virtual_lines
 from commute_mate.domain.stations import parse_line_stations
 
 
@@ -33,7 +33,7 @@ def test_unknown_line_with_letter_codes_excluded():
 def test_line_helpers():
     assert line_label("02호선") == "2호선" and line_label("김포도시철도") == "김포골드라인" and line_label("경의선") == "경의중앙선" and line_label("GTX-B") == "GTX-B"
     assert seg_seconds("02호선") == 180 and seg_seconds("공항철도") == 570
-    assert realtime_name("01호선") == "1호선" and realtime_name("서해선") == "서해선" and realtime_name("우이신설경전철") is None and realtime_name("공항철도") is None
+    assert realtime_name("01호선") == "1호선" and realtime_name("서해선") == "서해선" and realtime_name("우이신설경전철") == "우이신설선" and realtime_name("공항철도") is None
 
 
 def test_table_has_fifteen_lines_and_uisinseol_up_is_high():
@@ -83,3 +83,22 @@ def test_path_limit_branch_edges_use_measured_time():
     assert lim("신도림", "구로", "가산디지털단지", "독산", "금천구청", "광명") > 1050
     assert lim("수원", "세류", "병점", "서동탄") > 870
     assert lim("동두천", "소요산", "청산", "전곡", "연천") > 1140
+
+
+def test_realtime_train_no_rules():
+    # 12/16 저녁 대조(우이신설 60/61, GTX-A 30/31, 신림선 53/53): 실시간 번호 → KRIC 시간표 번호
+    assert [realtime_train_no("우이신설경전철", n) for n in ("1321", "1330", "1932")] == ["1322", "1329", "1931"]
+    assert [realtime_train_no("GTX-A", n) for n in ("1187", "1180", "0079")] == ["X6188", "X6179", "X0079"]
+    assert [realtime_train_no("신림선", n) for n in ("1238", "1240", "1241", "1245")] == ["S1119", "S1120", "S2121", "S2123"]
+
+
+def test_realtime_train_no_leaves_others():
+    # 규칙이 없는 노선·규칙 밖 번호는 그대로(지금처럼 숫자로 맞춘다)
+    assert realtime_train_no("수인분당선", "6056") == "6056" and realtime_train_no("02호선", "2138") == "2138"
+    assert realtime_train_no("신림선", "4002") == "4002" and realtime_train_no("GTX-A", "2001") == "2001"
+
+
+def test_realtime_on_for_rule_lines():
+    assert (realtime_name("신림선"), realtime_name("GTX-A")) == ("신림선", "GTX-A")
+    assert {k.label for k in KRIC_LINES.values() if k.realtime is None} == {
+        "신분당선", "공항철도", "김포골드라인", "인천1호선", "인천2호선", "의정부경전철", "용인에버라인"}

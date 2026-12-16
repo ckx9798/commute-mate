@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Callable, Mapping
 
+from commute_mate.domain.lines import realtime_train_no
 from commute_mate.domain.stations import Station
 from commute_mate.domain.timetable import TrainStop, stop_for
 
@@ -163,7 +164,15 @@ def statn_cd_for(statn_id: str, statn_nm: str, stations: list[Station]) -> str |
         for s in stations:
             if cand and s.name == cand:
                 return s.cd
+    squash = _squash(name)  # '4.19 민주묘지'(실시간) ↔ '4·19민주묘지'(서울시 목록), 12/16 우이신설
+    for s in stations:
+        if squash and _squash(s.name) == squash:
+            return s.cd
     return None
+
+
+def _squash(name: str) -> str:
+    return (name or "").replace("·", ".").replace(" ", "").strip()
 
 
 def service_seconds(text: str, service_date: date) -> int | None:
@@ -175,7 +184,8 @@ def service_seconds(text: str, service_date: date) -> int | None:
     return days * 86400 + dt.hour * 3600 + dt.minute * 60 + dt.second
 
 
-def observations_from_positions(rows: list[dict], stations: list[Station], updn_line: str, service_date: date) -> list[Observation]:
+def observations_from_positions(rows: list[dict], stations: list[Station], updn_line: str, service_date: date, line: str | None = None) -> list[Observation]:
+    """line을 주면 그 노선의 실시간 번호 규칙(domain/lines.realtime_train_no)으로 시간표 번호로 바꿔 둔다."""
     out = []
     for r in rows:
         if str(r.get("updnLine")) != updn_line:
@@ -185,6 +195,7 @@ def observations_from_positions(rows: list[dict], stations: list[Station], updn_
         status = str(r.get("trainSttus", ""))
         if cd is None or at is None or not status.isdigit():
             continue
-        out.append(Observation(str(r.get("trainNo", "")).strip(), cd, int(status), at))
+        no = str(r.get("trainNo", "")).strip()
+        out.append(Observation(realtime_train_no(line, no) if line else no, cd, int(status), at))
     out.sort(key=lambda o: o.at)
     return out

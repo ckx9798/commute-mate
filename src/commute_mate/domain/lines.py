@@ -5,7 +5,9 @@
 - realtime: 서울시 실시간 위치 API의 노선 이름. None이면 위치를 조회하지 않고 시간표로만 안내한다
   (실시간이 없거나, 번호가 시간표 열차와 안 이어지는 노선). 12/16 대조(실시간 관측이 그럴듯한 지연 -2~+10분으로 붙는 비율):
   서해선 5/5, 수인분당 19/23, 경강 3/4(벗어난 건 모두 모델이 버리는 이른 도착) → 켬.
-  공항철도 0/17·우이신설 2/10(번호는 같은데 시각이 ±15~30분 어긋남: 다른 열차), 신분당·신림 0, GTX-A 3/5 → 끔
+  공항철도 0/17(번호는 같은데 시각이 ±15~30분 어긋남: 다른 열차), 신분당 0 → 끔.
+  우이신설·신림·GTX-A는 실시간 번호가 시간표 번호와 일정한 규칙으로 달라(realtime_train_no) 12/16 저녁 대조
+  (우이신설 60/61, GTX-A 30/31, 신림 53/53, 지금 방식은 12·8·0) 뒤 켬
 - up_end: 실시간 updnLine "0"(상행) 열차가 가는 끝. 역 코드 순서의 작은 쪽이 low. 12/16 실시간 대조로 우이신설만 high
 - seg_s: 후보 열차 판정의 역당 한도(초). 12/16 KRIC 실측 최대 + 60초를 30초 단위로 올림(180초 아래로는 두지 않음).
   scripts/build_kric_map.py가 다시 재서 출력한다. 1~9호선은 180초
@@ -49,11 +51,11 @@ KRIC_LINES: dict[str, KricLine] = {
     "수인분당선": KricLine("수인분당선", "KR", "K1", "수인분당선", "low", 360),
     "신분당선": KricLine("신분당선", "DX", "D1", None, "low", 480),
     "공항철도": KricLine("공항철도", "AR", "A1", None, "low", 570, base_digits=2),
-    "우이신설경전철": KricLine("우이신설선", "UI", "UI", None, "high", 390),
+    "우이신설경전철": KricLine("우이신설선", "UI", "UI", "우이신설선", "high", 390),
     "서해선": KricLine("서해선", "SW", "WS", "서해선", "low", 450),
     "경강선": KricLine("경강선", "KR", "K5", "경강선", "low", 420),
-    "신림선": KricLine("신림선", "SL", "L1", None, "low", 210),
-    "GTX-A": KricLine("GTX-A", "GX", "A", None, "low", 480),
+    "신림선": KricLine("신림선", "SL", "L1", "신림선", "low", 210),
+    "GTX-A": KricLine("GTX-A", "GX", "A", "GTX-A", "low", 480),
     "김포도시철도": KricLine("김포골드라인", "GM", "G1", None, "low", 450),
     "인천선": KricLine("인천1호선", "IC", "I1", None, "low", 300),
     "인천2호선": KricLine("인천2호선", "IC", "I2", None, "low", 270),
@@ -121,6 +123,33 @@ def path_limit_s(line: str, path_cds: list[str]) -> int:
 def realtime_name(line: str) -> str | None:
     k = KRIC_LINES.get(line)
     return k.realtime if k else base_line(line).lstrip("0")
+
+
+def _pair_swap(n: int) -> int:
+    return n + 1 if n % 2 else n - 1
+
+
+def realtime_train_no(line: str, train_no: str) -> str:
+    """서울시 실시간 열차 번호 → KRIC 시간표 번호(12/16 저녁 대조). 규칙이 없는 노선·규칙 밖 번호는 그대로 둔다
+    (그 뒤는 지금처럼 글자를 뗀 숫자로 맞춘다, domain/delay.py).
+    - 우이신설: 끝자리 짝·홀 맞바꿈(1321 ↔ 1322)
+    - GTX-A: 11xx는 X61xx에 짝·홀 맞바꿈(1187 → X6188), 00xx는 X00xx(수서~동탄)
+    - 신림선: 12xx 짝수는 S11(xx÷2), 홀수는 S21((xx+1)÷2) (1238 → S1119, 1241 → S2121)"""
+    no = (train_no or "").strip()
+    if not no.isdigit():
+        return no
+    n = int(no)
+    if line == "우이신설경전철":
+        return str(_pair_swap(n))
+    if line == "GTX-A":
+        if no.startswith("00"):
+            return f"X{no}"
+        if 1100 <= n < 1200:
+            return f"X6{_pair_swap(n) % 1000:03d}"
+    if line == "신림선" and n // 100 == 12:
+        xx = n % 100
+        return f"S{1 if xx % 2 == 0 else 2}1{(xx + 1) // 2:02d}"
+    return no
 
 
 def kric_fr_ok(fr: str) -> bool:
