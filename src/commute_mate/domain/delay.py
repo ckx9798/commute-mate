@@ -2,6 +2,8 @@
 
 지연 = 관측 기록 시각(recptnDt) − 그 역의 시간표 시각. 데이터가 늦게 전달돼도 기록 시각 기준이라 값은 유지된다.
 - 열차 매칭은 번호가 같을 때만. 가까운 시각으로 대충 붙이지 않는다(배차 2~3분에서 늦은 열차를 다음 열차에 붙임).
+  번호는 글자를 뗀 숫자로 비교한다: 시간표 'K53'·'C9039'·'3002K'를 실시간은 '0053'·'9039'·'3002'로 준다(12/16 실제 조회).
+  숫자가 같은 열차가 둘이면(K46·S46) 관측 시각에 가까운 운행으로 본다.
 - 상태 1(도착)·2(출발)만 쓴다. 0(진입)·3(전역출발)은 기준 시각이 모호해 지연 계산에서 뺀다(출발 판정에는 쓴다).
 - 멈춘 열차: 다음 역 도착 예정이 지났는데 아직 안 보이면 지연을 늘린다(now − 90초 − 다음 역 시간표).
 - 근거: rt2(서로 다른 역 2곳 이상, ±60초 일치) > rt1(1곳) > median(최근 10분 다른 열차 중앙값) > tt(시간표 그대로).
@@ -10,7 +12,7 @@
 from __future__ import annotations
 
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Callable, Mapping
 
@@ -32,14 +34,36 @@ class Observation:
     at: int  # 운행일 0시 기준 초
 
 
+def _digits(train_no: str) -> str:
+    """번호의 숫자만, 앞의 0 없이: 'K53'·'0053' → '53'."""
+    return "".join(ch for ch in train_no if ch.isdigit()).lstrip("0")
+
+
 class DelayModel:
     def __init__(self, schedules: Mapping[str, list[TrainStop]], next_station: Callable[[str], str | None]):
         self._sched = schedules
         self._next = next_station
-        self._seen: dict[str, list[Observation]] = {}
+        self._seen: dict[str, list[Observation]] = {}  # 시간표 번호 기준
         self._delays: dict[str, dict[str, tuple[int, int]]] = {}  # train -> statn -> (delay, at)
+        self._by_digits: dict[str, set[str]] = {}
+        for stops in schedules.values():
+            for st in stops:
+                self._by_digits.setdefault(_digits(st.train_no), set()).add(st.train_no)
+
+    def _timetable_no(self, obs: Observation) -> str:
+        """실시간 번호를 시간표 번호로. 그대로 있으면 그대로, 숫자가 같은 번호가 여럿이면 관측 시각에 가장 가까운 운행."""
+        key = _digits(obs.train_no)
+        names = self._by_digits.get(key) if key else None
+        if not names or obs.train_no in names:
+            return obs.train_no
+        if len(names) == 1:
+            return next(iter(names))
+        pool = self._sched.get(obs.statn_cd) or [st for stops in self._sched.values() for st in stops]
+        best = min((st for st in pool if st.train_no in names), key=lambda st: abs(st.ref - obs.at), default=None)
+        return best.train_no if best is not None and abs(best.ref - obs.at) <= 3600 else obs.train_no
 
     def add(self, obs: Observation) -> None:
+        obs = replace(obs, train_no=self._timetable_no(obs))
         seen = self._seen.setdefault(obs.train_no, [])
         if seen and (obs.at < seen[-1].at or any((o.statn_cd, o.status) == (obs.statn_cd, obs.status) for o in seen)):
             return

@@ -115,3 +115,46 @@ def test_stuck_bound_not_applied_when_feed_is_stale():
     m = model()
     m.add(Observation("2138", "0235", 1, H(8, 10, 0)))
     assert m.delay("2138", H(8, 11), now_s=H(8, 20), feed_fresh=False) == (0, "rt1")
+
+
+# 1호선(코레일)·9호선·3호선 일부는 시간표 번호에 글자가 붙고 실시간은 숫자만 온다(12/16 실제 조회: K53↔0053, C9039↔9039, 3002K↔3002)
+KR = {
+    "0152": [TrainStop("K53", H(8, 0), H(8, 0, 30)), TrainStop("K46", H(8, 5), H(8, 5, 30)), TrainStop("S46", H(9, 30), H(9, 30, 30))],
+    "0153": [TrainStop("K53", H(8, 2), H(8, 2, 30)), TrainStop("K46", H(8, 7), H(8, 7, 30)), TrainStop("S46", H(9, 32), H(9, 32, 30))],
+}
+KR_NEXT = {"0152": "0153", "0153": "0154"}
+
+
+def test_realtime_digits_match_timetable_number_with_letters():
+    m = DelayModel(KR, KR_NEXT.get)
+    m.add(Observation("0053", "0152", 1, H(8, 1)))
+    assert m.delay("K53", H(8, 1), now_s=H(8, 1)) == (60, "rt1")
+
+
+def test_prefix_and_suffix_letters_both_match():
+    sched = {"A": [TrainStop("C9039", H(8, 0), H(8, 0, 30)), TrainStop("3002K", H(8, 10), H(8, 10, 30))]}
+    m = DelayModel(sched, {}.get)
+    m.add(Observation("9039", "A", 1, H(8, 0, 20)))
+    m.add(Observation("3002", "A", 1, H(8, 10, 40)))
+    assert m.delay("C9039", H(8, 0), now_s=H(8, 1))[0] == 20
+    assert m.delay("3002K", H(8, 10), now_s=H(8, 11))[0] == 40
+
+
+def test_same_digits_on_two_trains_goes_to_the_one_near_in_time():
+    m = DelayModel(KR, KR_NEXT.get)
+    m.add(Observation("0046", "0152", 1, H(9, 31)))
+    assert m.delay("S46", H(9, 30), now_s=H(9, 31)) == (60, "rt1")
+    assert m.last_seen("K46") is None
+
+
+def test_departed_and_arrived_understand_realtime_number():
+    m = DelayModel(KR, KR_NEXT.get)
+    m.add(Observation("0053", "0153", 0, H(8, 2)))
+    assert m.departed("K53", "0152", ["0153"])
+    assert m.last_seen("K53") is not None
+
+
+def test_different_digits_still_not_matched():
+    m = DelayModel(KR, KR_NEXT.get)
+    m.add(Observation("1053", "0152", 1, H(8, 1)))
+    assert m.delay("K53", H(8, 1), now_s=H(8, 1)) == (0, "tt")
