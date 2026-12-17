@@ -65,9 +65,11 @@ def test_pace_uses_same_tolerance_as_before():
     assert p(560, basis="tt") is Pace.FAST  # tt 여유 120 → slack 440
 
 
-def test_auto_train_prefers_walk_then_fast_then_run_then_first():
+def test_auto_train_is_first_train_catchable_by_running():
+    # 12/17 사용자 요청: 안 고르면 🏃 뛰면 탈 첫 열차(보통 목록 2번째 줄). 전에는 🚶 걸어서 탈 첫 열차였다
     lab = lambda *offs: [(t(o), p(o)) for o in offs]
-    assert auto_train(lab(250, 400, 560, 800)).key == "T560"
+    assert auto_train(lab(250, 400, 560, 800)).key == "T400"  # 📍 → 🏃(자동) → 🚶
+    assert auto_train(lab(560, 800)).key == "T560"  # 첫 줄부터 걸어서 되면 첫 줄
     assert auto_train(lab(250, 450)).key == "T450"
     assert auto_train(lab(250, 400)).key == "T400"
     assert auto_train(lab(250)).key == "T250"

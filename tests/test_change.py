@@ -92,7 +92,7 @@ async def test_not_boarded_returns_to_countdown(env):
 async def test_target_change_before_boarding(env):
     eng, store, msgr, clock, pos = env
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await eng.tick()
     assert session(store).target_key.startswith("2104@")
@@ -105,7 +105,7 @@ async def test_target_change_before_boarding(env):
 async def test_target_to_departed_train_is_refused(env):
     eng, store, msgr, clock, pos = env
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await eng.tick()
     r = await eng.change(USER, "target", "08:00")
@@ -203,7 +203,7 @@ async def test_undo_after_auto_board_is_refused(env):
     # C1: 목표를 2105로 바꾼 뒤 2105가 자동 탑승됨 → 되돌리기가 자동 탑승까지 되감아 2104로 가면 안 된다
     eng, store, msgr, clock, pos = env
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await eng.tick()
     assert (await eng.change(USER, "target", "next")).ok
@@ -259,7 +259,7 @@ async def test_target_earlier_train_during_transfer_sticks(env):
     eng, store, msgr, clock, pos = env
     store.save_route(USER, ROUTE_X)
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 24, 45))  # 4001은 08:25 도착이라 아직 승강장에 없다
     assert session(store).state is State.TRANSFERRING and session(store).target_key.startswith("4002@")
@@ -277,7 +277,7 @@ async def test_late_transfer_after_restart_still_boards_departed_second_leg_trai
     eng, store, msgr, clock, pos = env
     store.save_route(USER, ROUTE_X)
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 22))
     clock.set(kst(2026, 12, 9, 8, 32))  # 08:22~08:32 꺼짐. 4002는 08:30:30에 떠남
@@ -456,7 +456,7 @@ async def test_status_context_while_commuting(env):
     clock.set(kst(2026, 12, 9, 8, 5))
     await eng.on_text(USER, "나가요")
     text = await eng.status_context(USER)
-    assert text.startswith("[출근 메이트 · 지금 08:05]") and "commute_change" in text and "탈 열차: 08:16" in text
+    assert text.startswith("[출근 메이트 · 지금 08:05]") and "commute_change" in text and "탈 열차: 08:12" in text
     assert "이 텔레그램 대화가 곧 출근 메이트 봇" in text
     clock.set(kst(2026, 12, 9, 8, 12, 20))
     await eng.on_text(USER, "탔어요")
@@ -512,10 +512,10 @@ async def test_walk_time_applies_to_commute_in_progress(env):
     pos.fail = True
     clock.set(kst(2026, 12, 9, 8, 5))
     await eng.on_text(USER, "나가요")
-    assert "탈 열차: 08:16" in await eng.status_context(USER)
+    assert "탈 열차: 08:12" in await eng.status_context(USER)
     assert (await eng.change(USER, "walk_time", value="20 15")).ok
     await eng.tick()
-    assert "탈 열차: 08:16" not in await eng.status_context(USER)
+    assert "탈 열차: 08:12" not in await eng.status_context(USER)
 
 
 async def test_transfer_time_setting(env):
@@ -549,6 +549,6 @@ async def test_status_context_tells_auto_from_picked_train(env):
     pos.fail = True
     clock.set(kst(2026, 12, 9, 8, 5))
     await eng.on_text(USER, "나가요")
-    assert "탈 열차: 08:16 (2104호) · 안 골라서 자동으로 정한 열차" in await eng.status_context(USER)
-    await eng.change(USER, "target", "08:12")
-    assert "탈 열차: 08:12 (2103호) · 사용자가 고른 열차" in await eng.status_context(USER)
+    assert "탈 열차: 08:12 (2103호) · 안 골라서 자동으로 정한 열차" in await eng.status_context(USER)  # 🏃 뛰면 탈 첫 열차
+    await eng.change(USER, "target", "08:16")
+    assert "탈 열차: 08:16 (2104호) · 사용자가 고른 열차" in await eng.status_context(USER)

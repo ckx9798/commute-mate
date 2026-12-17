@@ -77,10 +77,8 @@ def pace(left_home_at: int, walk_s: int, run_s: int, margin_s: int, train: Train
 
 
 def auto_train(labeled: list[tuple[TrainETA, Pace]]) -> TrainETA | None:
-    """안 고르면 탈 열차: 도착순으로 걸어서 → 빨리 걸으면 → 뛰면 탈 첫 열차, 없으면 첫 열차."""
+    """안 고르면 탈 열차: 도착순으로 뛰면 탈 수 있는 첫 열차(뛰면·빨리 걸으면·걸어서), 없으면 첫 열차.
+    목록이 보통 [📍 역 근처라면, 🏃 뛰면, 🚶 걸어서]라 2번째 줄이 된다(12/17 사용자 요청. 전에는 걸어서 탈 첫 열차)."""
     ordered = sorted(labeled, key=lambda x: x[0].board_expected)
-    for want in (Pace.WALK, Pace.FAST, Pace.RUN):
-        hit = next((tr for tr, p in ordered if p is want), None)
-        if hit is not None:
-            return hit
-    return ordered[0][0] if ordered else None
+    hit = next((tr for tr, p in ordered if p is not Pace.NEAR), None)
+    return hit if hit is not None else (ordered[0][0] if ordered else None)

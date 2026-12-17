@@ -169,34 +169,35 @@ async def test_full_morning_without_realtime(env):
     await eng.tick()
     s = session(store)
     assert s.state is State.DEPARTING
-    # 12/15: 판정 대신 출발 목록. 라벨은 [나가요] 시각에 집에서 나왔다고 본 힌트, 자동 열차는 걸어서 탈 첫 열차
+    # 12/15: 판정 대신 출발 목록. 라벨은 [나가요] 시각에 집에서 나왔다고 본 힌트
+    # 12/17: 자동 열차는 뛰면 탈 첫 열차(목록 2번째 줄). 전에는 걸어서 탈 첫 열차(08:16)였다
     listing = [x for x in msgr.sent if x.text.startswith("🚪")][0]
     assert listing.text.split("\n") == [
-        "🚪 08:05 출발 · 신도림", "", "📍 08:08  역 근처라면", "🏃 08:12  뛰면", "🚶 08:16  걸어서 · 자동", "", "안 고르면 08:16 열차로 안내해요",
+        "🚪 08:05 출발 · 신도림", "", "📍 08:08  역 근처라면", "🏃 08:12  뛰면 · 자동", "🚶 08:16  걸어서", "", "안 고르면 08:12 열차로 안내해요",
     ]
     assert [t for t, _ in listing.buttons[0]] == ["08:08", "08:12", "08:16"]
 
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 15, 30))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 11, 30))
     cds = [t for t in msgr.texts(USER) if t.startswith("⏱")]
-    assert cds == ["⏱ 08:16 열차가 3분 뒤 신도림에 와요", "⏱ 08:16 열차가 2분 뒤 신도림에 와요", "⏱ 08:16 열차가 1분 뒤 신도림에 와요"]
+    assert cds == ["⏱ 08:12 열차가 3분 뒤 신도림에 와요", "⏱ 08:12 열차가 2분 뒤 신도림에 와요", "⏱ 08:12 열차가 1분 뒤 신도림에 와요"]
 
     # [탔어요]를 안 눌러도 목표 열차 출발 예정 + 60초가 지나면 자동 탑승
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 17, 45))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 13, 45))
     s = session(store)
-    assert s.state is State.RIDING and s.board_mode == "auto" and s.train_key.startswith("2104@")
+    assert s.state is State.RIDING and s.board_mode == "auto" and s.train_key.startswith("2103@")
     boarded = [t for t in msgr.texts(USER) if "탄 걸로 볼게요" in t][0]
-    assert "신림 08:23 도착 예정" in boarded and "첫 알림 08:20" in boarded  # 1차 = 2정거장 전 구로디지털단지 도착
+    assert "신림 08:19 도착 예정" in boarded and "첫 알림 08:16" in boarded  # 1차 = 2정거장 전 구로디지털단지 도착
     assert "이전 열차 탔어요" not in boarded
     assert any(t.startswith(M.CHOOSE_HEAD) for t in msgr.texts(USER))  # 뛰어서 이전 열차를 탔을 수도 있어 묻는다
 
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 20, 5))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 16, 5))
     first = [x for x in msgr.sent if x.chat_id == USER and x.text.startswith("🔔")]
-    assert [x.text for x in first] == ["🔔 구로디지털단지예요. 2정거장 뒤 신림에서 내려요 (08:23 도착 예정 · 시간표 기준)"]
+    assert [x.text for x in first] == ["🔔 구로디지털단지예요. 2정거장 뒤 신림에서 내려요 (08:19 도착 예정 · 시간표 기준)"]
     assert first[0].buttons is None and session(store).state is State.RIDING
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 22, 5))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 18, 5))
     assert msgr.texts(USER)[-1] == "🔔 다음 역이 신림이에요. 내릴 준비하세요"  # 앞 역(신대방) 도착
     assert session(store).state is State.ALIGHTING
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 21))
     alerts = [t for t in msgr.texts(USER) if t.startswith("🔔")]
     assert len(alerts) == 2  # 12/10: 30초 간격 반복이 같은 문장으로 와서 두 번 온 것처럼 보였다 → 반복 없음
     assert msgr.texts(USER)[-1] == M.END
@@ -331,7 +332,7 @@ async def test_onboarding_through_engine_saves_route_and_sends_test_alert():
 async def test_feed_dies_after_target_seen_still_boards_and_alerts(env):
     # C2: 목표 열차가 상류에서 한 번 보인 뒤 위치 API가 계속 실패해도 시간표 기준으로 넘어가야 한다
     eng, store, msgr, clock, pos = env
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     pos.rows = [{"updnLine": "0", "statnId": "1002000236", "statnNm": "영등포구청", "trainNo": "2104", "trainSttus": "1", "recptnDt": "2026-12-09 08:04:30"}]
     await eng.on_text(USER, "나가요")
     await eng.tick()
@@ -428,7 +429,7 @@ def xenv(env):
 async def test_transfer_morning_without_realtime(xenv):
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 5))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     assert any("서울대벤처타운까지 챙겨" in t for t in msgr.texts(USER))
     await eng.on_callback(USER, cb_for(msgr, "go"))
     # 1구간: 08:16 열차 → 신림 08:24 도착. 환승 3분 → 08:27 이후 첫 신림선 열차는 08:30(4002), 서울대벤처타운 08:34(안전 여유 30초 → 08:33)
@@ -475,7 +476,7 @@ async def test_tap_during_transfer_boards_second_line_train(xenv):
 async def test_next_train_during_transfer(xenv):
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
     await eng.on_callback(USER, cb_for(msgr, "next"))
@@ -488,7 +489,7 @@ async def test_second_leg_uses_its_own_line_realtime(xenv):
     # 신림선 실시간은 12/16 저녁부터 켬(번호 규칙). 이 테스트의 가짜 번호 40xx는 규칙 밖이라 그대로 맞춘다
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
     assert session(store).state is State.TRANSFERRING
@@ -534,7 +535,7 @@ async def test_two_stop_second_leg_has_only_get_off_alert(xenv):
     # 2구간 신림 → 서원 → 서울대벤처타운(2정거장): 1차 역이 승차역이라 1차 없이 "다음 역" 알림만
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 35))
     texts = msgr.texts(USER)
@@ -548,7 +549,7 @@ async def test_late_auto_boarding_skips_first_alert_already_past(env):
     # 2104(신도림 08:16:30 출발) → 신림 4정거장. 1차 = 구로디지털단지 08:20.
     # 출발 기록이 늦게 와서 08:20 넘어 탑승 처리되면 1차는 건너뛰고 탑승 메시지가 대신한다
     eng, store, msgr, clock, pos = env
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     pos.rows = [{"updnLine": "0", "statnId": "1002000234", "statnNm": "신도림", "trainNo": "2104", "trainSttus": "1",
                  "recptnDt": "2026-12-09 08:16:00"}]
     await eng.on_text(USER, "나가요")
@@ -570,7 +571,7 @@ async def test_three_stop_second_leg_has_only_get_off_alert(xenv):
     pos.fail = True
     leg2 = {**ROUTE_X["leg2"], "alight_cd": "4409", "stations": [{"cd": f"4{fr}", "name": SL_NAMES[fr]} for fr in (406, 407, 408, 409)]}
     store.save_route(USER, {**ROUTE_X, "leg2": leg2})
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 37))
     texts = msgr.texts(USER)
@@ -583,7 +584,7 @@ async def test_three_stop_second_leg_has_only_get_off_alert(xenv):
 async def test_stale_ack_from_first_leg_does_not_mute_second_leg(xenv):
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 22))
     s1 = session(store)
@@ -673,12 +674,12 @@ async def test_auto_board_asks_when_earlier_train_possible(env):
     pos.fail = True
     clock.set(kst(2026, 12, 9, 8, 5))
     await eng.on_text(USER, "나가요")
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 17, 45))
-    assert session(store).train_key.startswith("2104@")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 13, 45))
+    assert session(store).train_key.startswith("2103@")  # 자동 = 🏃 08:12
     ask = choose_msgs(msgr)
     assert len(ask) == 1
     lbs = labels(ask[0])
-    assert all(any(lb.startswith(t) for lb in lbs) for t in ("08:08", "08:12", "08:16"))
+    assert all(any(lb.startswith(t) for lb in lbs) for t in ("08:08", "08:12"))  # 08:08도 뛰어서 탈 수 있었다
 
 
 async def test_other_button_lists_choices_and_unboard(env):
@@ -730,7 +731,7 @@ async def test_stale_pick_after_change(env):
 async def test_unboard_on_second_leg_returns_to_transfer(xenv):
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 32))
     s = session(store)
@@ -797,7 +798,7 @@ async def test_fast_transfer_only_before_boarding(env):
     eng, store, msgr, clock, pos = env
     pos.fail = True
     store.save_route(USER, {**ROUTE_X, "leg2": {**ROUTE_X["leg2"], "fast_xfer": "3-2"}})
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 5))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_callback(USER, cb_for(msgr, "go"))
     await run_until(eng, clock, kst(2026, 12, 9, 8, 24, 15))
     texts = msgr.texts(USER)
@@ -818,11 +819,11 @@ async def test_platform_arrival_is_a_new_message_after_countdown_alerts(env):
     pos.fail = True
     await run_until(eng, clock, kst(2026, 12, 9, 8, 5))
     await eng.on_callback(USER, cb_for(msgr, "go"))
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 16, 45))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 12, 45))
     texts = msgr.texts(USER)
     arrived = [i for i, t in enumerate(texts) if "열차가 들어왔어요" in t]
-    assert len(arrived) == 1 and texts[arrived[0]].startswith("🚇 08:16 열차가 들어왔어요")
-    assert arrived[0] > texts.index("⏱ 08:16 열차가 1분 뒤 신도림에 와요")
+    assert len(arrived) == 1 and texts[arrived[0]].startswith("🚇 08:12 열차가 들어왔어요")
+    assert arrived[0] > texts.index("⏱ 08:12 열차가 1분 뒤 신도림에 와요")
     mine = [x for x in msgr.sent if x.chat_id == USER]
     assert mine[arrived[0]].buttons[0][0][0] == "탔어요"  # 맨 아래에서 바로 [탔어요]
     assert not any("들어왔어요" in e for x in msgr.sent for e in x.edits)  # 위쪽 메시지는 고쳐 쓰지 않는다
@@ -1029,11 +1030,11 @@ async def test_repick_returns_to_list(env):
     clock.set(kst(2026, 12, 9, 8, 5))
     await eng.on_text(USER, "나가요")
     first = listings(msgr)[0]
-    await eng.on_callback(USER, [d for t, d in first.buttons[0] if t == "08:12"][0])
+    await eng.on_callback(USER, [d for t, d in first.buttons[0] if t == "08:16"][0])
     await eng.on_callback(USER, cb_for(msgr, "repick"))
     s = session(store)
-    assert s.target_key.startswith("2104@") and s.target_judgment == "auto"
-    assert "🚶 08:16  걸어서 · 자동" in first.edits[-1]
+    assert s.target_key.startswith("2103@") and s.target_judgment == "auto"
+    assert "🏃 08:12  뛰면 · 자동" in first.edits[-1]
 
 
 async def test_auto_train_is_fixed_until_it_departs(env):
@@ -1055,9 +1056,9 @@ async def test_labels_fixed_then_removed_after_walk_time(env):
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 9))  # 08:08 열차가 지나 목록이 한 칸 밀림
     first = listings(msgr)[0]
-    assert "🏃 08:12  뛰면" in first.edits[-1] and "🚶 08:16  걸어서 · 자동" in first.edits[-1]  # 4분 걸은 뒤에도 라벨은 그대로
+    assert "🏃 08:12  뛰면 · 자동" in first.edits[-1] and "🚶 08:16  걸어서" in first.edits[-1]  # 4분 걸은 뒤에도 라벨은 그대로
     await run_until(eng, clock, kst(2026, 12, 9, 8, 13, 5))  # 걷기 8분이 지남
-    assert first.edits[-1].split("\n")[2:4] == ["▫️ 08:16  자동", "▫️ 08:20"]
+    assert first.edits[-1].split("\n")[2:4] == ["▫️ 08:12  자동", "▫️ 08:16"]
 
 
 async def test_unboard_sends_fresh_list(env):
@@ -1105,7 +1106,7 @@ async def test_list_send_unknown_is_not_duplicated(env):
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 13, 30))
     assert len(listings(msgr)) == 0
-    assert any(t.startswith("⏱ 08:16") for t in msgr.texts(USER))
+    assert any(t.startswith("⏱ 08:12") for t in msgr.texts(USER))
 
 
 
@@ -1272,7 +1273,7 @@ async def test_second_leg_realtime_number_rule(xenv):
     for cd, stops in eng.timetables.sched.items():
         eng.timetables.sched[cd] = [dc_replace(x, train_no="S1102") if x.train_no == "4002" else x for x in stops]
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 5))
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
     await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
     pos.fail = False

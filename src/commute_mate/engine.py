@@ -571,7 +571,7 @@ class Engine:
             if s2 is not s and s.target_judgment != USER_TARGET:
                 await self._ask(s2, ctx, self._plausible(ctx, s, now, held), now)
             return
-        # 2) 목표가 없으면 자동 열차를 정한다: 걸어서 → 빨리 걸으면 → 뛰면 탈 첫 열차
+        # 2) 목표가 없으면 자동 열차를 정한다: 뛰면 탈 수 있는 첫 열차(목록 보통 2번째 줄)
         if held is None:
             ups = self._upcoming(ctx, now)
             labeled = [(TrainETA(c.key, c.train_no, self._board_exp(ctx, c, now), "tt"), self._pace(ctx, s, c, now)) for c in ups]
