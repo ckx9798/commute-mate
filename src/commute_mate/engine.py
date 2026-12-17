@@ -694,7 +694,8 @@ class Engine:
             (
                 c for c in ctx.cands
                 if not self._departed(ctx, c, now)
-                and (c.key == held.key or (self._dep_exp(ctx, c, now) >= alight and self._board_exp(ctx, c, now) <= now + 3600))
+                # 출발 예정이 이미 지난 열차는 뺀다(실시간이 없으면 환승이 하차 ETA 뒤에 잡혀, 떠났을 열차가 🏃 첫 줄이 된다)
+                and (c.key == held.key or (self._dep_exp(ctx, c, now) >= max(alight, now) and self._board_exp(ctx, c, now) <= now + 3600))
             ),
             key=lambda c: self._board_exp(ctx, c, now),
         )

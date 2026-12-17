@@ -549,6 +549,19 @@ async def test_transfer_list_appends_auto_train_beyond_three(xenv):
     assert [t for t, _ in guides(msgr)[0].buttons[0]] == ["08:25", "08:30", "08:35", "08:40"]
 
 
+async def test_transfer_list_skips_train_already_due_to_leave(xenv):
+    # 리뷰: 실시간이 없으면 환승은 하차 ETA 뒤에 잡힌다(08:20:45). 시간표상 08:20:30에 떠난 4000이 첫 줄 🏃로 보이면 안 된다
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 5))  # 자동 08:12 → 신림 08:20 도착
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 21))
+    g = guides(msgr)
+    assert len(g) == 1 and session(store).xfer_at == H(8, 20)
+    assert g[0].text.split("\n")[2] == "🚶 08:25  걸어서 · 자동"
+    assert [t for t, _ in g[0].buttons[0]] == ["08:25", "08:30", "08:35"]
+
+
 async def test_transfer_labels_removed_after_transfer_time(xenv):
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
