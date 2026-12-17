@@ -92,6 +92,13 @@ def test_realtime_train_no_rules():
     assert [realtime_train_no("신림선", n) for n in ("1238", "1240", "1241", "1245")] == ["S1119", "S1120", "S2121", "S2123"]
 
 
+def test_realtime_train_no_rules_cover_whole_day():
+    # 12/17 아침 대조: 신림선·GTX-A는 아침에 10xx. 시간표 번호대(신림 S1001~S1192·S2001~S2192, GTX-A X6001~X6282·X0001~X0120) 전체로 넓힌다
+    assert [realtime_train_no("GTX-A", n) for n in ("1056", "1061", "1065", "1250", "0105")] == ["X6055", "X6062", "X6066", "X6249", "X0105"]
+    assert [realtime_train_no("신림선", n) for n in ("1082", "1081", "1078", "1091", "1002", "1001", "1384", "1383")] == [
+        "S1041", "S2041", "S1039", "S2046", "S1001", "S2001", "S1192", "S2192"]
+
+
 def test_realtime_train_no_leaves_others():
     # 규칙이 없는 노선·규칙 밖 번호는 그대로(지금처럼 숫자로 맞춘다)
     assert realtime_train_no("수인분당선", "6056") == "6056" and realtime_train_no("02호선", "2138") == "2138"

@@ -130,11 +130,13 @@ def _pair_swap(n: int) -> int:
 
 
 def realtime_train_no(line: str, train_no: str) -> str:
-    """서울시 실시간 열차 번호 → KRIC 시간표 번호(12/16 저녁 대조). 규칙이 없는 노선·규칙 밖 번호는 그대로 둔다
-    (그 뒤는 지금처럼 글자를 뗀 숫자로 맞춘다, domain/delay.py).
+    """서울시 실시간 열차 번호 → KRIC 시간표 번호(12/16 저녁·12/17 아침 대조). 규칙이 없는 노선·규칙 밖 번호는 그대로 둔다
+    (그 뒤는 지금처럼 글자를 뗀 숫자로 맞춘다, domain/delay.py). 범위는 시간표 번호대 전체다.
     - 우이신설: 끝자리 짝·홀 맞바꿈(1321 ↔ 1322)
-    - GTX-A: 11xx는 X61xx에 짝·홀 맞바꿈(1187 → X6188), 00xx는 X00xx(수서~동탄)
-    - 신림선: 12xx 짝수는 S11(xx÷2), 홀수는 S21((xx+1)÷2) (1238 → S1119, 1241 → S2121)"""
+    - GTX-A: 1001~1299는 짝·홀 맞바꾼 뒤 X6 + 뒤 세 자리(1187 → X6188, 1056 → X6055; 시간표 X6001~X6282),
+      0으로 시작하면 X를 붙임(0079 → X0079, 수서~동탄; 시간표 X0001~X0120)
+    - 신림선: k = 번호 − 1000이 짝수면 S1(k÷2), 홀수면 S2((k+1)÷2) (1082 → S1041, 1081 → S2041, 1238 → S1119;
+      시간표 S1001~S1192·S2001~S2192)"""
     no = (train_no or "").strip()
     if not no.isdigit():
         return no
@@ -142,13 +144,13 @@ def realtime_train_no(line: str, train_no: str) -> str:
     if line == "우이신설경전철":
         return str(_pair_swap(n))
     if line == "GTX-A":
-        if no.startswith("00"):
+        if no.startswith("0"):
             return f"X{no}"
-        if 1100 <= n < 1200:
-            return f"X6{_pair_swap(n) % 1000:03d}"
-    if line == "신림선" and n // 100 == 12:
-        xx = n % 100
-        return f"S{1 if xx % 2 == 0 else 2}1{(xx + 1) // 2:02d}"
+        if 1001 <= n < 1300:
+            return f"X6{_pair_swap(n) - 1000:03d}"
+    if line == "신림선" and 1001 <= n < 1400:
+        k = n - 1000
+        return f"S1{k // 2:03d}" if k % 2 == 0 else f"S2{(k + 1) // 2:03d}"
     return no
 
 
