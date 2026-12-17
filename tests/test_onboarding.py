@@ -467,7 +467,7 @@ SAVE_STEPS = ["dist:600", "times:ok", "8:10", "days:weekdays", "base:3-5", "save
 async def test_junction_direction_buttons_show_ends():
     _, reply, _ = await run_with(BranchDirectory(), ["구로"])
     assert reply.buttons == [
-        [("신도림 방면 (연천)", f"dir:{C1['신도림']}")],
+        [("신도림 방면 (소요산)", f"dir:{C1['신도림']}")],  # 끝 역 연천은 낯설어 소요산으로
         [("구일 방면 (인천)", f"dir:{C1['구일']}")],
         [("가산디지털단지 방면 (신창)", f"dir:{C1['가산디지털단지']}")],
     ]
@@ -527,3 +527,55 @@ async def test_junction_hint_skipped_when_next_is_the_end():
     c = {s.name: s.cd for s in GGC}
     _, reply, _ = await run_with(BranchDirectory(), ["상봉"])
     assert reply.buttons == [[("중랑 방면 (청량리)", f"dir:{c['중랑']}")], [("망우 방면 (춘천)", f"dir:{c['망우']}")], [("광운대 방면", f"dir:{c['광운대']}")]]
+
+
+async def test_main_line_alight_on_spur_switches_to_spur_line():
+    # 리뷰 미룬 것: 신도림에서 '2호선'을 고르고 까치산을 보내면 환승 길을 못 찾던 것. 같은 2호선 지선으로 바꿔 이어 간다
+    c2s = {s.name: s.cd for s in G2S}
+    draft, reply, _ = await run_with(BranchDirectory(), ["신도림", "line:02호선", "dir:0233", "까치산"])
+    assert draft["line"] == "02호선 신정지선" and draft["board_cd"] == c2s["신도림"] and draft["next_cd"] == c2s["도림천"]
+    assert [x["name"] for x in draft["stations"]] == ["신도림", "도림천", "양천구청", "신정네거리", "까치산"]
+    assert draft["step"] == "distance" and reply.text.startswith("까치산역은 2호선 신정지선 역이라 2호선 신정지선으로 바꿨어요.")
+
+
+async def test_spur_line_alight_on_main_switches_to_main_line():
+    c2s = {s.name: s.cd for s in G2S}
+    draft, reply, _ = await run_with(BranchDirectory(), ["신도림", "line:02호선 신정지선", f"dir:{c2s['도림천']}", "대림"])
+    assert draft["line"] == "02호선" and draft["next_cd"] == "0233" and draft["step"] == "distance"
+    assert [x["name"] for x in draft["stations"]] == ["신도림", "대림"] and reply.text.startswith("대림역은 2호선 역이라 2호선으로 바꿨어요.")
+
+
+async def test_junction_hint_uses_familiar_end_names():
+    # 리뷰 미룬 것: 경의중앙 끝 역 임진강·지평 대신 익숙한 문산·용문
+    gy = graph_stations("경의선")
+    c = {s.name: s.cd for s in gy}
+
+    class DGY(BranchDirectory):
+        async def find(self, name):
+            from commute_mate.domain.stations import bare_name
+            return [s for s in gy if bare_name(s.name) == bare_name(name)]
+
+        async def stations(self, line):
+            return {"경의선": gy}[line]
+
+    _, reply, _ = await run_with(DGY(), ["가좌"])
+    assert reply.buttons == [
+        [("디지털미디어시티 방면 (문산)", f"dir:{c['디지털미디어시티']}")],
+        [("홍대입구 방면 (용문)", f"dir:{c['홍대입구']}")],
+        [("신촌 방면 (서울역)", f"dir:{c['신촌']}")],
+    ]
+
+
+async def test_station_without_neighbors_message_does_not_mention_spur():
+    # 지선을 지원한 뒤로 '(지선 역일 수 있어요)'는 틀린 안내
+    lone = [Station("9999", "외딴역", "999", "07호선")]
+
+    class DL(FakeDirectory):
+        async def find(self, name):
+            return lone if name == "외딴역" else []
+
+        async def stations(self, line):
+            return lone
+
+    draft, reply, _ = await run_with(DL(), ["외딴역"])
+    assert draft["step"] == "board" and "지선" not in reply.text

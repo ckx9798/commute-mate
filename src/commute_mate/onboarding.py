@@ -31,7 +31,7 @@ from commute_mate.domain.onboarding import (
     walk_run_from_distance,
 )
 from commute_mate.domain.linemap import LineMap, build_line_map
-from commute_mate.domain.lines import line_label
+from commute_mate.domain.lines import base_line, end_hint, line_label
 from commute_mate.domain.stations import Station, bare_name, find_station
 from commute_mate.seoul.errors import SeoulUnavailable
 from commute_mate.transfer_info import fast_transfer, transfer_seconds
@@ -212,11 +212,11 @@ class Onboarding:
         junction = len(nbrs) >= 3  # 갈림역(구로 등)은 버튼에 그 방향 끝 역을 붙인다. 다음 역이 바로 끝 역이면 붙이지 않는다
         d["neighbors"] = []
         for s in nbrs:
-            end = m.end_name(d["board_cd"], s.cd) if junction else None
+            end = end_hint(line, m.end_name(d["board_cd"], s.cd)) if junction else None
             d["neighbors"].append({"cd": s.cd, "name": s.name, **({"end": end} if end and end != s.name else {})})
         if not d["neighbors"]:
             d["step"] = "board"
-            return d, Reply("이 역은 아직 지원하지 않아요(지선 역일 수 있어요). 다른 역을 보내 주세요."), None
+            return d, Reply("이 역은 아직 지원하지 않아요. 다른 역을 보내 주세요."), None
         d["step"] = "direction"
         return d, self.prompt(d), None
 
@@ -241,6 +241,9 @@ class Onboarding:
         m = await self._map(d["line"])
         target = find_station(list(m.stations), inp)
         if target is None:
+            switched = await self._sibling_line(d, inp)
+            if switched is not None:
+                return switched
             return await self._transfer_options(d, inp, m)
         path = m.path(d["board_cd"], d["next_cd"], target.cd)
         if path is None and not m.serves(d["board_cd"], target.cd):  # 갈래를 바꿔 타야 하는 역(부평 → 수원)
@@ -251,6 +254,26 @@ class Onboarding:
         d["stations"] = _brief(path)
         d["step"] = "distance"
         return d, self.prompt(d), None
+
+    async def _sibling_line(self, d: dict, inp: str):
+        """하차역이 승차역의 같은 호선 다른 노선(2호선 본선 ↔ 신정·성수 지선)에 있고 바로 가면 그 노선으로 바꿔 이어 간다.
+        신도림에서 '2호선'을 고르고 까치산을 보내면 '2호선 신정지선'으로(12/16 리뷰). 방향은 하차역 쪽으로 다시 잡는다."""
+        for line, board_cd in d.get("candidates", {}).items():
+            if line == d["line"] or base_line(line) != base_line(d["line"]):
+                continue
+            m = await self._map(line)
+            target = find_station(list(m.stations), inp)
+            nxt = m.direction_to(board_cd, target.cd) if target is not None and target.cd != board_cd else None
+            path = m.path(board_cd, nxt.cd, target.cd) if nxt is not None else None
+            if path is None or _too_far(path, m):
+                continue
+            d.update(line=line, board_cd=board_cd, next_cd=nxt.cd, next_name=nxt.name, alight_cd=target.cd, alight_name=target.name)
+            d["stations"] = _brief(path)
+            d["step"] = "distance"
+            p = self.prompt(d)
+            label, n = _line_label(line), target.name if target.name.endswith("역") else f"{target.name}역"
+            return d, replace(p, text=f"{n}은 {label} 역이라 {M._euro(label)} 바꿨어요.\n{p.text}"), None
+        return None
 
     async def _transfer_options(self, d: dict, inp: str, m1: LineMap):
         """하차역이 다른 호선이면 한 번 갈아타는 경로 후보를 만든다(2호선 지선 ↔ 본선도 별도 노선이라 같은 규칙)."""

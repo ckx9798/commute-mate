@@ -67,7 +67,12 @@ KRIC_LINES: dict[str, KricLine] = {
 }
 
 
-_OTHER_LABELS = {"경의선": "경의중앙선"}  # 지원하지 않는 노선도 익숙한 이름으로 안내
+# 갈림역 방향 버튼 힌트: 실제 끝 역이 낯설면 익숙한 역으로(12/16 리뷰). 연천·임진강·지평까지 가는 열차는 적다
+_END_HINTS = {"01호선": {"연천": "소요산"}, "경의선": {"임진강": "문산", "지평": "용문"}}
+
+
+def end_hint(line: str, end: str | None) -> str | None:
+    return _END_HINTS.get(line, {}).get(end, end) if end else end
 
 
 @cache
@@ -101,8 +106,6 @@ def line_label(line: str) -> str:
     k = KRIC_LINES.get(line)
     if k:
         return k.label
-    if line in _OTHER_LABELS:
-        return _OTHER_LABELS[line]
     return line.lstrip("0") if line[:1] == "0" else line
 
 
