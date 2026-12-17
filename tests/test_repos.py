@@ -333,6 +333,23 @@ def branch_dir(tt=None, kric=None):
     return c, st0, StationDirectory(c, t, st0, kric_enabled=kric is not None)
 
 
+async def test_station_missing_from_line_graph_is_reported(caplog):
+    # 리뷰 미룬 것: 서울시에 새 역이 생기면 연결 데이터를 다시 만들기 전까지 조용히 빠졌다. 로그와 dropped로 알린다
+    class NewStationClient(BranchClient):
+        async def line_stations(self, line):
+            rows = await super().line_stations(line)
+            return rows + [{"STATION_CD": "9998", "STATION_NM": "새역", "LINE_NUM": line, "FR_CODE": "P999"}] if line == "01호선" else rows
+
+    c, st0 = NewStationClient(), Store(":memory:")
+    d = StationDirectory(c, CachedTimetables(st0, c), st0)
+    with caplog.at_level("WARNING"):
+        names = [s.name for s in await d.stations("01호선")]
+    assert "새역" not in names and d.dropped == {"01호선": ["새역(9998)"]}
+    assert any("새역(9998)" in str(getattr(r, "stations", "")) for r in caplog.records)
+    await d.stations("02호선")
+    assert d.dropped == {"01호선": ["새역(9998)"]}  # 지선까지 다 받은 2호선은 빠진 역 없음
+
+
 def test_parse_keeps_graph_codes_in_graph_order():
     from commute_mate.domain.stations import parse_line_stations
     rows = [{"STATION_CD": "1713", "STATION_NM": "수원", "LINE_NUM": "01호선", "FR_CODE": "P155"},
@@ -409,26 +426,129 @@ class SeqClient(FakeClient):
         return self.answers.pop(0)
 
 
+def expire(store, days=10):
+    """캐시를 만료시킨다(CACHE_DAYS 7일 넘김). 30일 안이면 빈 응답 때 예전 것을 쓴다."""
+    from datetime import datetime, timedelta, timezone
+    store.db.execute("UPDATE timetable_cache SET fetched_at=?", ((datetime.now(timezone.utc) - timedelta(days=days)).isoformat(),))
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
 async def test_empty_answer_keeps_old_cache():
     c, st = SeqClient([[tt_row("A", "08:00:00", "08:00:30")], []]), Store(":memory:")
     repo = CachedTimetables(st, c)
     assert [s.train_no for s in await repo.stops("0234", 1, 1)] == ["A"]
-    st.db.execute("UPDATE timetable_cache SET fetched_at='2026-01-01T00:00:00+00:00'")
+    expire(st)
     assert [s.train_no for s in await repo.stops("0234", 1, 1)] == ["A"]
     assert st.get_timetable("0234", 1, 1) == [tt_row("A", "08:00:00", "08:00:30")]
 
 
-async def test_empty_answer_without_cache_is_stored():
-    c, st = SeqClient([[]]), Store(":memory:")
-    assert await CachedTimetables(st, c).stops("0234", 1, 1) == []
-    assert st.get_timetable("0234", 1, 1) == []
+async def test_empty_answer_backs_off_before_asking_again():
+    # 리뷰 미룬 것: 장애 동안 stops()마다 API를 다시 불렀다. 빈 응답 뒤 30분은 예전 캐시로 답하고 부르지 않는다
+    clock = Clock()
+    c, st = SeqClient([[tt_row("A", "08:00:00", "08:00:30")], [], [tt_row("B", "08:05:00", "08:05:30")]]), Store(":memory:")
+    repo = CachedTimetables(st, c, now=clock)
+    await repo.stops("0234", 1, 1)
+    expire(st)
+    assert [s.train_no for s in await repo.stops("0234", 1, 1)] == ["A"]
+    assert [s.train_no for s in await repo.stops("0234", 1, 1)] == ["A"] and len(c.calls) == 2
+    clock.t += 30 * 60 + 1
+    assert [s.train_no for s in await repo.stops("0234", 1, 1)] == ["B"] and len(c.calls) == 3
+    assert st.get_timetable("0234", 1, 1) == [tt_row("B", "08:05:00", "08:05:30")]
+
+
+async def test_empty_answer_replaces_cache_older_than_30_days():
+    # 리뷰 미룬 것: 정말 빈 시간표가 된 역이 예전 시간표를 끝없이 쓰던 것. 30일 넘게 묵은 캐시는 빈 응답으로 바꾼다
+    c, st = SeqClient([[tt_row("A", "08:00:00", "08:00:30")], []]), Store(":memory:")
+    repo = CachedTimetables(st, c)
+    await repo.stops("0234", 1, 1)
+    expire(st, days=31)
+    assert await repo.stops("0234", 1, 1) == [] and st.get_timetable("0234", 1, 1) is None
+
+
+async def test_kric_empty_answer_backs_off_before_asking_again():
+    clock = Clock()
+    k = FakeKric({("K226", "8"): [kr("K6056", "080000", "080030")]})
+    c, st0 = NewLineClient(), Store(":memory:")
+    t = CachedTimetables(st0, c, kric=k, now=clock)
+    await t.stops(YATAP, 1, 1)
+    expire(st0)
+    k.rows = {}
+    assert [s.train_no for s in await t.stops(YATAP, 1, 1)] == ["K6056"]
+    n = len(k.calls)
+    assert [s.train_no for s in await t.stops(YATAP, 1, 2)] == ["K6056"] and len(k.calls) == n
+
+
+async def test_empty_answer_without_cache_is_not_stored():
+    # 빈 응답을 7일 캐시하면 장애가 풀려도 일주일 동안 비어 있다(12/16 1호선 장애 중 처음 받은 역). 저장하지 않고 30분 뒤 다시
+    clock = Clock()
+    c, st = SeqClient([[], [tt_row("A", "08:00:00", "08:00:30")]]), Store(":memory:")
+    repo = CachedTimetables(st, c, now=clock)
+    assert await repo.stops("0234", 1, 1) == [] and st.get_timetable("0234", 1, 1) is None
+    assert await repo.stops("0234", 1, 1) == [] and len(c.calls) == 1
+    clock.t += 30 * 60 + 1
+    assert [s.train_no for s in await repo.stops("0234", 1, 1)] == ["A"]
+
+
+async def test_stored_empty_timetable_is_asked_again():
+    # 예전 코드는 빈 응답도 7일 저장했다(운영 DB에 남아 있을 수 있음). 빈 캐시는 없는 것으로 보고 다시 묻는다
+    c, st = SeqClient([[tt_row("A", "08:00:00", "08:00:30")]]), Store(":memory:")
+    st.put_timetable("0234", 1, 1, [])
+    assert [s.train_no for s in await CachedTimetables(st, c).stops("0234", 1, 1)] == ["A"] and len(c.calls) == 1
+
+
+# ---- 서울시 1호선 시간표가 빈 응답일 때 KRIC 1호선으로 대신(12/17, data/kric_fallback.csv) ----
+BUPYEONG = "1806"  # kric_fallback.csv: KR 1 152
+
+
+async def test_line1_empty_answer_falls_back_to_kric_split_by_parity():
+    # KRIC 1호선 번호는 서울시 시간표와 같은 형식이고 홀짝이 방향: 짝수 상행(inout 1), 홀수 하행(inout 2)
+    k = FakeKric({("152", "8"): [kr("K1202", "080000", "080030"), kr("K1201", "080500", "080530"), kr("K1204", "", "003000")]})
+    c, st = SeqClient([[], []]), Store(":memory:")
+    repo = CachedTimetables(st, c, kric=k)
+    up = await repo.stops(BUPYEONG, 1, 1)
+    assert [(s.train_no, s.arr, s.dep) for s in up] == [("K1202", 8 * 3600, 8 * 3600 + 30), ("K1204", None, 24 * 3600 + 1800)]
+    assert [s.train_no for s in await repo.stops(BUPYEONG, 1, 2)] == ["K1201"]
+    assert st.get_timetable(BUPYEONG, 1, 1)[0] == {"TRAIN_NO": "K1202", "ARRIVETIME": "08:00:00", "LEFTTIME": "08:00:30"}
+    assert k.calls[0] == ("KR", "1", "152", "8")
+
+
+async def test_seoul_stale_cache_preferred_over_kric_fallback():
+    # 반목표: 이미 저장된 경로(부평 → 소사)는 서울시 캐시가 30일 안이면 그대로 쓴다
+    k = FakeKric({("152", "8"): [kr("K1202", "080000", "080030")]})
+    c, st = SeqClient([[tt_row("A", "08:00:00", "08:00:30")], []]), Store(":memory:")
+    repo = CachedTimetables(st, c, kric=k)
+    await repo.stops(BUPYEONG, 1, 1)
+    expire(st)
+    assert [s.train_no for s in await repo.stops(BUPYEONG, 1, 1)] == ["A"] and k.calls == []
+
+
+async def test_kric_fallback_down_is_unavailable():
+    from commute_mate.seoul.errors import SeoulUnavailable
+    k = FakeKric()
+    k.down = True
+    repo = CachedTimetables(Store(":memory:"), SeqClient([[]]), kric=k)
+    with pytest.raises(SeoulUnavailable):
+        await repo.stops(BUPYEONG, 1, 1)
+
+
+async def test_no_kric_fallback_for_other_lines_or_without_key():
+    k = FakeKric({("152", "8"): [kr("K1202", "080000", "080030")]})
+    assert await CachedTimetables(Store(":memory:"), SeqClient([[]]), kric=k).stops("0234", 1, 1) == [] and k.calls == []
+    assert await CachedTimetables(Store(":memory:"), SeqClient([[]])).stops(BUPYEONG, 1, 1) == []
 
 
 async def test_kric_empty_answer_keeps_old_cache():
     k = FakeKric({("K226", "8"): [kr("K6056", "080000", "080030")]})
     _, st0, t, _ = new_dir(k)
     await t.stops(YATAP, 1, 1)
-    st0.db.execute("UPDATE timetable_cache SET fetched_at='2026-01-01T00:00:00+00:00'")
+    expire(st0)
     k.rows = {}
     assert [s.train_no for s in await t.stops(YATAP, 1, 1)] == ["K6056"]
 

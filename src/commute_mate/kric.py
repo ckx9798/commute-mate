@@ -3,6 +3,7 @@
 1~9호선 밖 새 노선(domain/lines.py)의 시간표를 열차 번호와 함께 준다. 응답 header.resultCode: 00 정상, 03 데이터 없음,
 그 밖(30 미등록 키, 41 승인 대기, 22·23 호출 한도 등)은 쓸 수 없는 응답이다. 메시지에 키를 넣지 않는다.
 역 코드 표(data/kric_stations.csv)는 scripts/build_kric_map.py로 만든다: 서울시 STATION_CD → KRIC (운영기관, 노선, 역).
+대신 받기 표(data/kric_fallback.csv, scripts/build_kric_fallback.py)는 서울시 시간표가 빈 응답일 때만 쓰는 1호선 코드다.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from commute_mate.seoul.errors import SeoulUnavailable
 
 URL = "https://openapi.kric.go.kr/openapi/trainUseInfo/subwayTimetable"
 CODES = Path(__file__).parent / "data" / "kric_stations.csv"
+FALLBACK = Path(__file__).parent / "data" / "kric_fallback.csv"
 RETRIES = 2
 RETRY_WAIT_S = 0.5
 COOLDOWN_S = 120  # 실패 뒤 이만큼은 KRIC를 부르지 않는다(엔진 루프가 KRIC 장애로 몇 분씩 막히지 않게, 12/16 최종 리뷰)
@@ -75,13 +77,18 @@ class KricClient:
         return body if isinstance(body, list) else []
 
 
-@lru_cache(maxsize=1)
-def _codes() -> dict[str, tuple[str, str, str]]:
-    if not CODES.exists():
+@lru_cache(maxsize=2)
+def _codes(path: Path = CODES) -> dict[str, tuple[str, str, str]]:
+    if not path.exists():
         return {}
-    with CODES.open(encoding="utf-8", newline="") as f:
+    with path.open(encoding="utf-8", newline="") as f:
         return {r["station_cd"]: (r["op"], r["ln"], r["stin"]) for r in csv.DictReader(f)}
 
 
 def kric_code(station_cd: str) -> tuple[str, str, str] | None:
     return _codes().get(station_cd)
+
+
+def kric_fallback_code(station_cd: str) -> tuple[str, str, str] | None:
+    """서울시 시간표가 빈 응답일 때 대신 받을 KRIC 코드(1호선, 12/16 서울시 1호선 시간표 장애)."""
+    return _codes(FALLBACK).get(station_cd)

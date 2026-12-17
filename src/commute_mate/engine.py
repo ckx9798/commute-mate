@@ -29,7 +29,7 @@ from commute_mate.clock import Clock, hhmm, service_date, service_seconds
 from commute_mate.domain.delay import DelayModel, Observation, observations_from_positions
 from commute_mate.domain.departure import TOLERANCE_S, Pace, TrainETA, auto_train, pace
 from commute_mate.domain.onboarding import DAYS, MAX_HOME_M, parse_minutes, parse_walk_run, parse_weekdays, walk_run_from_distance
-from commute_mate.domain.lines import KRIC_LINES, path_limit_s, realtime_name, seg_seconds
+from commute_mate.domain.lines import KRIC_LINES, line_label, path_limit_s, realtime_name, seg_seconds
 from commute_mate.domain.ride import AlertSlot, alight_eta, alight_slots, countdown_slots, due, reached_index
 from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore, snapshot
 from commute_mate.domain.linemap import build_line_map
@@ -260,6 +260,9 @@ class Engine:
         except SeoulUnavailable as e:
             await self._dev("stations", f"역 목록 조회 실패({lr['line']}): {e}")
             return None
+        for base, miss in getattr(self.directory, "dropped", {}).items():
+            await self._dev(f"dropped:{base}", f"연결 데이터에 없는 {line_label(base)} 역 {len(miss)}개를 뺐어요: {', '.join(miss[:5])}. "
+                            "scripts/build_line_graph.py로 연결 데이터를 다시 만들어 주세요.", every_s=86400)
         kric_line = lr["line"] in KRIC_LINES
         # 실시간을 끈 새 노선은 앞쪽 역을 하나만(통과 판정용). KRIC가 느릴 때 받는 역 수를 줄인다(12/16 최종 리뷰)
         up_n = 1 if kric_line and realtime_name(lr["line"]) is None else UPSTREAM_N

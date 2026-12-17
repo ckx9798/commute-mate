@@ -1282,3 +1282,14 @@ async def test_second_leg_realtime_number_rule(xenv):
     await run_until(eng, clock, kst(2026, 12, 9, 8, 31, 15))
     s = session(store)
     assert s.state is State.RIDING and s.leg == 1 and s.train_key.startswith("S1102@")
+
+
+async def test_dev_told_when_line_graph_misses_stations(env):
+    # 연결 데이터에 없는 서울시 새 역이 빠지면 개발자에게 하루 한 번 알린다(scripts/build_line_graph.py로 다시 만들 것)
+    eng, store, msgr, clock, pos = env
+    eng.directory.dropped = {"01호선": ["새역(9998)"]}
+    await eng._ctx(USER, clock.now().date())
+    eng._ctxs.clear()
+    await eng._ctx(USER, clock.now().date())
+    dev = [t for t in msgr.texts(DEV) if "새역(9998)" in t]
+    assert len(dev) == 1 and "build_line_graph" in dev[0]

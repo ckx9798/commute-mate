@@ -91,6 +91,22 @@ def parse_kric_timetable(rows: list[dict]) -> list[TrainStop]:
     return stops
 
 
+def kric_rows_as_seoul(rows: list[dict], inout: int) -> list[dict]:
+    """KRIC 1호선 시간표 → 서울시 시간표 행(한 방향). KRIC는 양방향 한 벌이고 1호선은 번호 홀짝이 방향이다
+    (짝수 상행 = inout 1, 홀수 하행 = inout 2; 12/17 아침 실시간 60건 대조). 번호는 서울시와 같은 형식(K959)."""
+    want = 0 if inout == 1 else 1
+    out: list[dict] = []
+    for s in parse_kric_timetable(rows):
+        digits = "".join(ch for ch in s.train_no if ch.isdigit())
+        if digits and int(digits) % 2 == want:
+            out.append({"TRAIN_NO": s.train_no, "ARRIVETIME": _hms(s.arr), "LEFTTIME": _hms(s.dep)})
+    return out
+
+
+def _hms(sec: int | None) -> str:
+    return SENTINEL if sec is None else f"{sec // 3600 % 24:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
+
+
 def kric_day_codes(week: int) -> list[str]:
     """week_tag → KRIC 요일 코드(평일 8, 토요일 7, 휴일 9). 토요일은 0건인 노선이 많아 휴일을 다음 후보로 둔다(12/16 조회)."""
     return {1: ["8"], 2: ["7", "9"]}.get(week, ["9"])

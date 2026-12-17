@@ -234,6 +234,9 @@ class Store:
     def put_timetable(self, cd: str, week: int, inout: int, rows: list[dict]) -> None:
         self.db.execute("INSERT OR REPLACE INTO timetable_cache VALUES (?,?,?,?,?)", (cd, week, inout, _utc(), json.dumps(rows, ensure_ascii=False)))
 
+    def drop_timetable(self, cd: str, week: int, inout: int) -> None:
+        self.db.execute("DELETE FROM timetable_cache WHERE station_cd=? AND week_tag=? AND inout_tag=?", (cd, week, inout))
+
     def get_timetable(self, cd: str, week: int, inout: int) -> list[dict] | None:
         r = self.db.execute("SELECT rows FROM timetable_cache WHERE station_cd=? AND week_tag=? AND inout_tag=?", (cd, week, inout)).fetchone()
         return json.loads(r[0]) if r else None
