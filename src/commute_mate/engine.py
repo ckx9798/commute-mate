@@ -610,8 +610,8 @@ class Engine:
             await self._send(s, send.kind, send.seq, M.cd_alert(send.seq, board_at, ctx.names[ctx.path[0]]), None, resend_unknown=True)
 
     async def _pick(self, s: Session, key: str, sd: date, now: int) -> str | None:
-        """출발 목록의 시각 버튼. 걷는 시간으로 거절하지 않는다(역 근처일 수 있다). 이미 떠난 열차만 거절."""
-        if s.state is not State.DEPARTING:
+        """출발 목록·환승 목록의 시각 버튼. 걷는 시간으로 거절하지 않는다(역 근처일 수 있다). 이미 떠난 열차만 거절."""
+        if s.state not in (State.DEPARTING, State.TRANSFERRING):
             return M.STALE
         ctx = await self._ctx(s.chat_id, sd, self._session_leg(s))
         c = ctx.by_key.get(key) if ctx else None
@@ -682,6 +682,39 @@ class Engine:
         c2 = self._leg2_pick(ctx2, arrive_at + ctx2.leg["transfer_s"], now)
         return alight_eta(c2.alight_arr + self._delay(ctx2, c2, now)[0]) if c2 else None
 
+    def _transfer_view(self, s: Session, ctx: Ctx, held: Candidate, now: int) -> tuple[str, list]:
+        """환승 안내(12/17): 첫 열차 목록과 같은 모양. 하차 시각부터 안 떠난 열차 3대(자동 열차가 밖이면 한 줄 더).
+        환승 시간 뒤에 떠나면 🚶 걸어서, 그 전이면 🏃 뛰면. 환승 시간이 지나면(승강장에 닿았을 시각) 라벨을 뗀다."""
+        lr, st = ctx.leg, ctx.leg["stations"]
+        alight = s.xfer_at if s.xfer_at is not None else now
+        ready = alight + lr["transfer_s"]
+        head = (st[0]["name"], M.line_label(lr["line"]), st[1]["name"])
+        dest, dest_eta = st[-1]["name"], alight_eta(held.alight_arr + self._delay(ctx, held, now)[0])
+        ups = sorted(
+            (
+                c for c in ctx.cands
+                if not self._departed(ctx, c, now)
+                and (c.key == held.key or (self._dep_exp(ctx, c, now) >= alight and self._board_exp(ctx, c, now) <= now + 3600))
+            ),
+            key=lambda c: self._board_exp(ctx, c, now),
+        )
+        if s.target_judgment == USER_TARGET:
+            nexts = [self._board_exp(ctx, c, now) for c in ups if c.board_dep > held.board_dep][:2]
+            text = M.transfer_picked(*head, self._board_exp(ctx, held, now), nexts, dest, dest_eta)
+            return text, M.picked_buttons(s.id, s.version)
+        shown = ups[:3]
+        if held not in shown:
+            shown.append(held)  # 자동 열차가 3대 밖이면 한 줄 더
+        labels = now < ready
+        rows = [
+            M.DepartRow(
+                self._board_exp(ctx, c, now), self._delay(ctx, c, now)[0],
+                ("walk" if self._dep_exp(ctx, c, now) >= ready else "run") if labels else None, c.key == held.key, c.key,
+            )
+            for c in shown
+        ]
+        return M.transfer_list(*head, rows, dest, dest_eta), M.depart_buttons(s.id, s.version, rows)
+
     async def _tick_transferring(self, s: Session, ctx: Ctx, now: int) -> None:
         lr = ctx.leg
         held = ctx.by_key.get(s.target_key) if s.target_key else None
@@ -697,20 +730,15 @@ class Engine:
         if target is None:
             await self._send(s, "notrain", 1, M.NO_TRAIN, M.countdown_buttons(s.id, s.version))
             return
-        nxt = next((c for c in ctx.cands if c.board_dep > target.board_dep), None)
-        d, basis = self._delay(ctx, target, now)
-        st = lr["stations"]
-        text = M.transfer(
-            st[0]["name"], M.line_label(lr["line"]), st[1]["name"], self._board_exp(ctx, target, now),
-            self._board_exp(ctx, nxt, now) if nxt else None, st[-1]["name"], alight_eta(target.alight_arr + d), basis, d,
-        )
-        if target.key != s.target_key or (s.countdown_msg_id is None and s.judge_seq < 3):
+        text, buttons = self._transfer_view(s, ctx, target, now)
+        # 봇이 목표를 바꾸면 새 메시지(알림이 울리게). 사용자가 고르거나 [다른 열차]로 비운 뒤에는 같은 메시지를 고쳐 쓴다
+        if (s.target_key is not None and target.key != s.target_key) or (s.countdown_msg_id is None and s.judge_seq < 3):
             seq = s.judge_seq + 1
-            mid = await self._send(s, "xfer", seq, text, M.countdown_buttons(s.id, s.version))
+            mid = await self._send(s, "xfer", seq, text, buttons)
             s = replace(s, judge_seq=seq, countdown_msg_id=mid or s.countdown_msg_id)
             ctx.last_text = text
         elif text != ctx.last_text and s.countdown_msg_id:
-            await self._edit(s, text, M.countdown_buttons(s.id, s.version))
+            await self._edit(s, text, buttons)
             ctx.last_text = text
         self.store.save_session(replace(s, target_key=target.key))
 
@@ -1389,7 +1417,7 @@ class Engine:
         if action.startswith("tg-"):
             return await self._pick(s, action[3:], sd, now)
         if action == "repick":
-            if s.state is not State.DEPARTING:
+            if s.state not in (State.DEPARTING, State.TRANSFERRING):
                 return M.STALE
             self.store.save_session(replace(s, target_key=None, target_judgment=None, undo=None))  # 고르기 전 되돌리기는 무효
             await self._tick_session(self.store.get_session_by_id(s.id), sd, now)  # type: ignore[arg-type]

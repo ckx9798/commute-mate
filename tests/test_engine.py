@@ -443,10 +443,15 @@ async def test_transfer_morning_without_realtime(xenv):
     await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
     s = session(store)
     assert s.state is State.TRANSFERRING and s.leg == 1 and s.xfer_at == H(8, 24)
-    guide = [t for t in msgr.texts(USER) if t.startswith("🔁")]
+    # 12/17: 환승 안내도 열차 목록. 하차 시각(08:24)부터 3대, 환승 3분(08:27) 전에 떠나는 4001은 🏃, 자동은 첫 🚶
+    guide = [x for x in msgr.sent if x.chat_id == USER and x.text.startswith("🔁")]
     assert len(guide) == 1
-    assert "신림에서 신림선 갈아타기 (서원 방면)" in guide[0] and "08:30 열차를 타세요 · 다음 08:35" in guide[0]
-    assert "서울대벤처타운 08:33 도착 예정" in guide[0]
+    assert guide[0].text.split("\n") == [
+        "🔁 신림에서 신림선 갈아타기 (서원 방면)", "", "🏃 08:25  뛰면", "🚶 08:30  걸어서 · 자동", "🚶 08:35  걸어서", "",
+        "안 고르면 08:30 열차로 안내해요", "서울대벤처타운 08:33 도착 예정",
+    ]
+    assert [t for t, _ in guide[0].buttons[0]] == ["08:25", "08:30", "08:35"]
+    assert labels(guide[0])[3:] == ["탔어요", "오늘 그만"]
     # 2구간: 08:30:30 출발 + 60초 뒤 자동 탑승
     await run_until(eng, clock, kst(2026, 12, 9, 8, 32))
     s = session(store)
@@ -473,16 +478,82 @@ async def test_tap_during_transfer_boards_second_line_train(xenv):
     assert s.state is State.RIDING and s.leg == 1 and s.train_key.startswith("4001@")
 
 
-async def test_next_train_during_transfer(xenv):
+def guides(msgr):
+    return [x for x in msgr.sent if x.chat_id == USER and x.text.startswith("🔁")]
+
+
+def tap_time(msgr, sent, hhmm):
+    return [d for t, d in sent.buttons[0] if t == hhmm][0]
+
+
+async def at_transfer(eng, clock, until=(8, 25)):
+    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16 → 신림 08:24 도착
+    await eng.on_text(USER, "나가요")
+    await run_until(eng, clock, kst(2026, 12, 9, *until))
+
+
+async def test_pick_during_transfer_edits_guide(xenv):
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
-    clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
-    await eng.on_text(USER, "나가요")
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
-    await eng.on_callback(USER, cb_for(msgr, "next"))
-    guide = [x for x in msgr.sent if x.text.startswith("🔁")]
-    assert len(guide) == 1 and "08:35 열차를 타세요" in guide[0].edits[-1]  # 같은 안내를 고쳐 쓴다
-    assert session(store).target_key.startswith("4003@")
+    await at_transfer(eng, clock)
+    await eng.on_callback(USER, tap_time(msgr, guides(msgr)[0], "08:35"))
+    g = guides(msgr)
+    assert len(g) == 1  # 같은 안내를 고쳐 쓴다
+    assert g[0].edits[-1].split("\n")[2:] == ["✅ 08:35 열차로 안내할게요", "다음 열차 08:40 · 08:45", "서울대벤처타운 08:38 도착 예정"]
+    assert labels(g[0]) == ["다른 열차", "탔어요", "오늘 그만"]  # 첫 열차 목록에서 고른 뒤와 같은 버튼
+    s = session(store)
+    assert s.target_key.startswith("4003@") and s.target_judgment == "user"
+
+
+async def test_pick_run_train_during_transfer_boards_it(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    await at_transfer(eng, clock)
+    await eng.on_callback(USER, tap_time(msgr, guides(msgr)[0], "08:25"))  # 🏃 4001(08:25:30 출발)
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 27))
+    s = session(store)
+    assert s.state in (State.RIDING, State.ALIGHTING) and s.leg == 1 and s.train_key.startswith("4001@")
+    assert any(t.startswith("✅ 08:25 열차(4001호)") for t in msgr.texts(USER))
+
+
+async def test_repick_during_transfer_returns_to_list(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    await at_transfer(eng, clock)
+    await eng.on_callback(USER, tap_time(msgr, guides(msgr)[0], "08:35"))
+    await eng.on_callback(USER, cb_for(msgr, "repick"))
+    g = guides(msgr)
+    assert len(g) == 1  # 새 메시지가 아니라 목록으로 고쳐 쓴다
+    assert "🚶 08:30  걸어서 · 자동" in g[0].edits[-1] and "안 고르면 08:30 열차로 안내해요" in g[0].edits[-1]
+    s = session(store)
+    assert s.target_key.startswith("4002@") and s.target_judgment != "user"
+
+
+async def test_pick_departed_train_during_transfer_is_refused(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    await at_transfer(eng, clock)
+    btn = tap_time(msgr, guides(msgr)[0], "08:25")
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 27))  # 4001은 떠났다
+    assert await eng.on_callback(USER, btn) == M.TRAIN_GONE
+    s = session(store)
+    assert s.state is State.TRANSFERRING and s.target_key.startswith("4002@")
+
+
+async def test_transfer_list_appends_auto_train_beyond_three(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    store.save_route(USER, {**ROUTE_X, "leg2": {**ROUTE_X["leg2"], "transfer_s": 900}})  # 08:24 + 15분 = 08:39
+    await at_transfer(eng, clock)
+    assert guides(msgr)[0].text.split("\n")[2:6] == ["🏃 08:25  뛰면", "🏃 08:30  뛰면", "🏃 08:35  뛰면", "🚶 08:40  걸어서 · 자동"]
+    assert [t for t, _ in guides(msgr)[0].buttons[0]] == ["08:25", "08:30", "08:35", "08:40"]
+
+
+async def test_transfer_labels_removed_after_transfer_time(xenv):
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    await at_transfer(eng, clock, until=(8, 27, 15))  # 환승 3분(08:27)이 지남, 4001은 떠남
+    assert guides(msgr)[0].edits[-1].split("\n")[2:5] == ["▫️ 08:30  자동", "▫️ 08:35", "▫️ 08:40"]
 
 
 async def test_second_leg_uses_its_own_line_realtime(xenv):

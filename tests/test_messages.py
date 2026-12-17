@@ -112,9 +112,26 @@ def test_transfer_station_alerts_say_transfer_without_fast_transfer():
     assert M.alight2("공덕", transfer="5호선") == "🔔 다음 역이 공덕이에요. 5호선으로 갈아탈 준비하세요"
 
 
-def test_transfer_guide_names_train_next_and_arrival():
-    t = M.transfer("공덕", "5호선", "마포", target_arr=H(8, 44), next_arr=H(8, 48), dest="여의도", dest_eta=H(8, 50), basis="tt", delay=0)
-    assert "공덕에서 5호선" in t and "마포 방면" in t and "08:44 열차" in t and "다음 08:48" in t and "여의도 08:50" in t
+def test_transfer_list_matches_design_example():
+    """12/17 설계: 공덕 08:38 하차, 환승 2분 1초. 5050(08:39)은 환승 시간 안이라 🏃, 자동은 첫 🚶."""
+    rows = [R(8, 39, "run"), R(8, 44, "walk", auto=True, delay=120), R(8, 47, "walk", delay=120)]
+    assert M.transfer_list("공덕", "5호선", "마포", rows, "여의도", H(8, 50)).split("\n") == [
+        "🔁 공덕에서 5호선 갈아타기 (마포 방면)",
+        "",
+        "🏃 08:39  뛰면",
+        "🚶 08:44 +2분  걸어서 · 자동",
+        "🚶 08:47 +2분  걸어서",
+        "",
+        "안 고르면 08:44 열차로 안내해요",
+        "여의도 08:50 도착 예정",
+    ]
+    assert "도착 예정" not in M.transfer_list("공덕", "5호선", "마포", rows, "여의도", None)
+
+
+def test_transfer_picked():
+    assert M.transfer_picked("공덕", "5호선", "마포", H(8, 39), [H(8, 44), H(8, 47)], "여의도", H(8, 46)).split("\n") == [
+        "🔁 공덕에서 5호선 갈아타기 (마포 방면)", "", "✅ 08:39 열차로 안내할게요", "다음 열차 08:44 · 08:47", "여의도 08:46 도착 예정",
+    ]
 
 
 def test_boarded_first_leg_mentions_transfer_plan():

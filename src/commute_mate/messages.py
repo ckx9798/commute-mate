@@ -195,15 +195,30 @@ def alight2(alight: str, transfer: str | None = None) -> str:
     return f"🔔 다음 역이 {_ieyo(alight)}. {todo}"
 
 
-def transfer(
-    station: str, line2: str, toward: str, target_arr: int, next_arr: int | None, dest: str, dest_eta: int | None, basis: str, delay: int
-) -> str:
-    lines = [f"🔁 {station}에서 {line2} 갈아타기 ({toward} 방면)", f"{hhmm(target_arr)} 열차를 타세요" + (f" · 다음 {hhmm(next_arr)}" if next_arr is not None else "")]
-    if dest_eta is not None:
-        lines.append(f"{dest} {hhmm(dest_eta)} 도착 예정")
-    lines.append(basis_label(basis, delay))
-    lines.append("다른 열차를 타면 [탔어요]를 눌러 주세요")
+def _xfer_head(station: str, line2: str, toward: str) -> str:
+    return f"🔁 {station}에서 {line2} 갈아타기 ({toward} 방면)"
+
+
+def _dest_line(dest: str, dest_eta: int | None) -> list[str]:
+    return [f"{dest} {hhmm(dest_eta)} 도착 예정"] if dest_eta is not None else []
+
+
+def transfer_list(station: str, line2: str, toward: str, rows: list[DepartRow], dest: str, dest_eta: int | None) -> str:
+    """환승 안내(12/17). 첫 열차 목록과 같은 모양: 하차 시각부터 열차 3대, 환승 시간 안이면 🏃 뛰면·밖이면 🚶 걸어서.
+    dest_eta는 자동 열차 기준 최종역 도착 예정."""
+    lines = [_xfer_head(station, line2, toward), "", *(_row(r) for r in rows)]
+    auto = next((r for r in rows if r.auto), None)
+    tail = ([f"안 고르면 {hhmm(auto.time)} 열차로 안내해요"] if auto is not None else []) + _dest_line(dest, dest_eta)
+    if tail:
+        lines += ["", *tail]
     return "\n".join(lines)
+
+
+def transfer_picked(station: str, line2: str, toward: str, picked: int, nexts: list[int], dest: str, dest_eta: int | None) -> str:
+    lines = [_xfer_head(station, line2, toward), "", f"✅ {hhmm(picked)} 열차로 안내할게요"]
+    if nexts:
+        lines.append("다음 열차 " + " · ".join(hhmm(t) for t in nexts))
+    return "\n".join(lines + _dest_line(dest, dest_eta))
 
 
 SKIPPED = "오늘은 쉴게요. 내일 봬요."
