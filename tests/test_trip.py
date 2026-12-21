@@ -13,7 +13,7 @@ from commute_mate.store import Store
 from commute_mate.transfer_info import transfer_seconds
 from commute_mate.trip import TripPlanner
 from tests.test_engine import (
-    DEV, LINE, LINE_SL, ROUTE, ROUTE_X, USER, FakeDirectory, FakePositions, FakeTimetables, cb_for, kst, run_until,
+    DEV, LINE, LINE_SL, ROUTE, ROUTE_X, STRANGER, USER, FakeDirectory, FakePositions, FakeTimetables, cb_for, kst, run_until,
 )
 
 LINE_SL2 = [Station(s.cd, "구로디지털단지" if s.cd == "4403" else s.name, s.fr, s.line) for s in LINE_SL]  # 환승역 후보가 둘
@@ -215,3 +215,83 @@ async def test_trip_realtime_stops_at_600_commute_goes_on():
     store.save_session(c)
     await eng.tick()
     assert pos.calls == 1  # 출근은 900까지 쓴다
+
+
+# ---------------------------------------------------------------- 시작
+
+
+async def test_text_starts_trip_and_leaves_registration():
+    eng, store, msgr, *_ = make_env()
+    await eng.on_text(USER, "신도림역에서 신림역까지 안내")
+    t = store.live_trip(USER, SAT)
+    assert t.route["stations"][-1]["name"] == "신림" and msgr.sent[-1].text.startswith("🧭 신도림 → 신림\n")
+    assert store.get_route(USER) == ROUTE and store.get_session(USER, SAT) is None
+    assert [e["type"] for e in store.events_for(t.id)] == ["trip_start"]
+
+
+def test_claims_trip_text():
+    eng, *_ = make_env()
+    assert eng.claims_text(USER, "월곡역에서 교대역까지 안내") and eng.claims_text(USER, "월곡에서 교대 안내")
+    assert not eng.claims_text(USER, "월곡에서 교대 가는 길") and not eng.claims_text(STRANGER, "월곡에서 교대 안내")
+    assert Engine.claims_callback("tp:0") and Engine.claims_callback("tp:x")
+
+
+async def test_transfer_choice_buttons_then_pick():
+    eng, store, msgr, *_ = make_env(directory=TripDirectory(LINE_SL2))
+    await eng.on_text(USER, "신도림에서 서원 안내")
+    ask = msgr.sent[-1]
+    assert ask.text == "🧭 신도림 → 서원\n어디서 갈아탈까요?"
+    assert [[t for t, _ in row] for row in ask.buttons] == [["신림 · 신림선"], ["구로디지털단지 · 신림선"], ["그만"]]
+    assert store.live_trip(USER, SAT) is None
+    assert await eng.on_callback(USER, "tp:0") is None
+    t = store.live_trip(USER, SAT)
+    assert t.route["leg2"]["stations"][0]["name"] == "신림"
+    assert msgr.sent[-1].text.startswith("🧭 신도림 → 서원 (신림에서 신림선 환승)")
+    assert store.kv_get(f"trip_ask:{USER}") is None
+
+
+async def test_transfer_choice_expires_and_cancels():
+    eng, store, msgr, clock, _ = make_env(directory=TripDirectory(LINE_SL2))
+    await eng.on_text(USER, "신도림에서 서원 안내")
+    clock.advance(601)
+    assert await eng.on_callback(USER, "tp:0") == M.TRIP_ASK_EXPIRED and store.live_trip(USER, SAT) is None
+    await eng.on_text(USER, "신도림에서 서원 안내")
+    await eng.on_callback(USER, "tp:x")
+    assert msgr.texts(USER)[-1] == M.TRIP_ASK_CANCELLED and store.kv_get(f"trip_ask:{USER}") is None
+
+
+async def test_refused_while_something_is_live():
+    eng, store, msgr, *_ = make_env(kst(2026, 12, 9, 7, 50))
+    await eng.on_text(USER, "나가요")  # 출근 DEPARTING
+    await eng.on_text(USER, "신도림에서 신림 안내")
+    assert msgr.texts(USER)[-1] == M.TRIP_BUSY and store.live_trip(USER, "2026-12-09") is None
+    eng, store, msgr, *_ = make_env()
+    await eng.on_text(USER, "신도림에서 신림 안내")
+    await eng.on_text(USER, "신도림에서 구로디지털단지 안내")
+    assert msgr.texts(USER)[-1] == M.TRIP_BUSY
+    assert [s.kind for s in store.sessions_on(SAT)] == ["trip"]
+
+
+async def test_pinged_commute_becomes_skipped():
+    eng, store, msgr, clock, _ = make_env(kst(2026, 12, 9, 7, 50))
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 56))  # 07:55 출근 알림
+    await eng.on_text(USER, "신도림에서 신림 안내")
+    assert store.get_session(USER, "2026-12-09").state is State.SKIPPED
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 16))
+    assert not any("나가셨어요" in t for t in msgr.texts(USER))  # 다시 묻지 않는다
+
+
+async def test_member_and_no_route():
+    eng, store, msgr, *_ = make_env()
+    store.add_member(777)
+    store.save_route(777, ROUTE)
+    await eng.on_text(777, "신도림에서 신림 안내")
+    assert store.live_trip(777, SAT) is not None
+    await eng.on_text(DEV, "신도림에서 신림 안내")  # 허용 목록이지만 경로 없음
+    assert msgr.texts(DEV)[-1] == M.NO_ROUTE
+
+
+async def test_unknown_station_is_answered():
+    eng, store, msgr, *_ = make_env()
+    await eng.on_text(USER, "없는역에서 신림 안내")
+    assert "찾지 못했어요" in msgr.texts(USER)[-1] and store.live_trip(USER, SAT) is None

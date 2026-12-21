@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
@@ -39,6 +40,7 @@ from commute_mate.messenger.base import Messenger, SendFailed, SendUnknown
 from commute_mate.onboarding import LOC_STEPS, Directory, Onboarding, Reply
 from commute_mate.seoul.errors import SeoulUnavailable
 from commute_mate.transfer_info import fast_transfer, transfer_seconds
+from commute_mate.trip import TripPlanner
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +72,8 @@ AUTO_TARGET = "auto"  # 안 고르면 탈 자동 열차. [나가요] 뒤 한 번
 LIST_SKIP_S = 60  # 출발 목록에서 이만큼 안에 들어오는 열차는 뺀다(고를 시간이 없다). 고른·자동 열차는 남긴다
 SETTING_ACTIONS = ("usual_depart", "weekdays", "walk_time", "transfer_time")  # 등록 설정. 역·방향·환승역은 /start로만
 CHANGE_ACTIONS = ("go", "boarded", "target", "not_boarded", "depart_time", "stop", "skip", "undo", *SETTING_ACTIONS, "brief")
+TRIP_RE = re.compile(r"^(.+?)에서 (.+?)(?:까지)? 안내$")  # 일회용 경로 안내: "월곡에서 교대 안내", "월곡역에서 교대역까지 안내"
+TRIP_ASK_S = 10 * 60  # 일회용 안내의 환승역 버튼이 유효한 시간
 GO_BACK_MAX_S = 30 * 60  # go: 이보다 전에 나온 시각은 받지 않는다. DEPART_GIVEUP_S보다 작아야 시작하자마자 포기(만료)하지 않는다
 GO_AHEAD_S = 120  # go: 이보다 뒤 시각이면 "그때 나간다"로 보고 오늘 출발 시각을 바꾼다
 _KR = holidays.country_holidays("KR")
@@ -165,6 +169,7 @@ class Engine:
         self.directory = directory
         self.cfg = cfg
         self.onb = Onboarding(directory)
+        self.trips = TripPlanner(directory)
         self._ctxs: dict[tuple[int, str], Ctx] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self._resent: set[tuple] = set()
@@ -864,6 +869,84 @@ class Engine:
             await self._ask(s2, ctx, self._plausible(ctx, s, now) + [pick], now)
         return None
 
+    # ------------------------------------------------------------------ 일회용 경로 안내 (12/21)
+    def _busy(self, chat: int, sd: date) -> bool:
+        """진행 중인 안내가 있는지: 출근이 출발·탑승·하차·환승 중이거나 일회용이 진행 중."""
+        c = self.store.get_session(chat, str(sd))
+        return (c is not None and c.state in LIVE) or self.store.live_trip(chat, str(sd)) is not None
+
+    async def start_trip(self, chat: int, origin: str, dest: str, via: str | None = None) -> ChangeResult:
+        """일회용 경로 안내를 지금 시작한다(봇 문장·Hermes 도구 commute_trip 공통). 등록 경로·출근 알림은 건드리지 않는다.
+        출발 목록·환승역 버튼은 엔진이 보내고, 실패 문구는 보내지 않고 돌려준다(부른 쪽이 전한다)."""
+        async with self._lock(chat):
+            if not self._ok(chat) or self.store.get_route(chat) is None:
+                return ChangeResult(False, M.NO_ROUTE)
+            sd, _ = self._now()
+            if self._busy(chat, sd):
+                return ChangeResult(False, M.TRIP_BUSY)
+            try:
+                plan = await self.trips.plan(origin, dest, via)
+            except SeoulUnavailable:
+                return ChangeResult(False, M.TRIP_LOOKUP_FAILED)
+            if plan.error:
+                return ChangeResult(False, plan.error)
+            if len(plan.options) > 1:
+                self.store.kv_set(f"trip_ask:{chat}", json.dumps(
+                    {"at": self.clock.now().isoformat(), "origin": plan.origin, "dest": plan.dest, "options": plan.options},
+                    ensure_ascii=False,
+                ))
+                await self._say(chat, *M.trip_ask(plan.origin, plan.dest, plan.options))
+                return ChangeResult(True, M.TRIP_ASKED)
+            return await self._trip_go(chat, plan.options[0])
+
+    async def _trip_go(self, chat: int, option: dict) -> ChangeResult:
+        """chat 잠금을 잡은 채로 부른다. 경로를 확정하고 일회용 세션을 출발 상태로 만들어 바로 한 번 돌린다."""
+        try:
+            route = await self.trips.route(option)
+        except SeoulUnavailable:
+            return ChangeResult(False, M.TRIP_LOOKUP_FAILED)
+        if isinstance(route, str):
+            return ChangeResult(False, route)
+        sd, now = self._now()
+        if self._busy(chat, sd):
+            return ChangeResult(False, M.TRIP_BUSY)
+        c = self.store.get_session(chat, str(sd))
+        if c is not None and c.state is State.PINGED:  # 출근 알림만 받은 날: 쉰 날로 둬서 다시 묻지 않게
+            c2, _ = apply(c, Ev.SKIP, now)
+            self.store.save_session(c2)
+            self.store.log_event(c.id, "change", {"action": "skip", "by": "trip"})
+        t = self.store.create_trip(chat, str(sd), route, now)
+        origin, dest, xfer = self._trip_names(route)
+        self.store.log_event(t.id, "trip_start", {"from": origin, "to": dest, "via": xfer[0] if xfer else None})
+        await self._tick_session(t, sd, now)
+        return ChangeResult(True, M.trip_started(origin, dest))
+
+    async def _trip_pick(self, chat: int, v: str) -> str | None:
+        """환승역 버튼([약수 · 3호선] … [그만]). 10분이 지났으면 다시 보내 달라고 한다."""
+        key = f"trip_ask:{chat}"
+        raw = self.store.kv_get(key)
+        try:
+            ask = json.loads(raw) if raw else None
+            asked = datetime.fromisoformat(ask["at"]) if ask else None
+        except (ValueError, KeyError, TypeError):
+            ask = asked = None
+        if ask is None or asked is None or (self.clock.now() - asked).total_seconds() > TRIP_ASK_S:
+            self.store.kv_del(key)
+            return M.TRIP_ASK_EXPIRED
+        if v == "x":
+            self.store.kv_del(key)
+            await self._say(chat, M.TRIP_ASK_CANCELLED)
+            return None
+        options = ask.get("options") or []
+        if not (v.isdigit() and int(v) < len(options)):
+            return M.STALE
+        self.store.kv_del(key)
+        async with self._lock(chat):
+            r = await self._trip_go(chat, options[int(v)])
+        if not r.ok:
+            await self._say(chat, r.text)
+        return None
+
     # ------------------------------------------------------------------ 정정 (버튼·Hermes 공통)
     def _choices(self, ctx: Ctx, now: int) -> list[TrainChoice]:
         """방금 떠난 열차(최대 2대) + 승강장 열차 + 다음에 올 열차 1대. 승차 시각 순, 최대 4대(오래된 것부터 뺀다)."""
@@ -1163,6 +1246,10 @@ class Engine:
                 toast = await self._tap_board(s, sd, now)
             if toast:
                 await self.msgr.send(chat, toast)
+        elif m := TRIP_RE.match(t):
+            r = await self.start_trip(chat, m[1].strip(), m[2].strip())
+            if not r.ok:
+                await self._say(chat, r.text)
         elif t == "/status" and chat == self.cfg.dev_chat_id:
             await self.msgr.send(chat, self._status(sd))
         elif t == "/cmreset" and chat == self.cfg.dev_chat_id:
@@ -1218,6 +1305,8 @@ class Engine:
         if t.startswith("/start") or t == "/leave" or t in GO_WORDS or t in BOARD_WORDS or t in HOME_WORDS:
             return True
         if t in BRIEF_ON_WORDS or t in BRIEF_OFF_WORDS:
+            return True
+        if TRIP_RE.match(t):
             return True
         if t in ("/status", "/cmreset") and chat == self.cfg.dev_chat_id:
             return True
@@ -1378,7 +1467,7 @@ class Engine:
     def claims_callback(data: str) -> bool:
         """엔진이 만든 버튼 값인지. Hermes 기본 버튼과 섞이지 않게 플러그인이 이 형식만 받는다."""
         d = data or ""
-        return d.startswith("ob|") or d in ("t:yes", "t:no", "lv:yes", "lv:no", "bf:off") or M.parse_cb(d) is not None
+        return d.startswith(("ob|", "tp:")) or d in ("t:yes", "t:no", "lv:yes", "lv:no", "bf:off") or M.parse_cb(d) is not None
 
     @staticmethod
     def _onboarding_idle(draft: dict) -> bool:
@@ -1418,6 +1507,8 @@ class Engine:
         if data == "bf:off":  # 아침 브리핑의 [내일부터 그만 받기]
             self.store.set_brief_off(chat, True)
             return M.BRIEF_OFF_TOAST
+        if data.startswith("tp:"):  # 일회용 안내의 환승역 버튼
+            return await self._trip_pick(chat, data[3:])
         parsed = M.parse_cb(data)
         if parsed is None:
             return "다시 눌러 주세요"
