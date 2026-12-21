@@ -8,5 +8,6 @@ provides_tools:
   - commute_today
   - commute_history
   - commute_change
+  - commute_trip
 provides_hooks:
   - pre_llm_call

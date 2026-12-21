@@ -311,6 +311,13 @@ class ContextEngine(SpyEngine):
     def __init__(self):
         super().__init__()
         self.asked = []
+        self.trip_calls = []
+
+    async def start_trip(self, chat, origin, dest, via=None):
+        from commute_mate.engine import ChangeResult
+
+        self.trip_calls.append((chat, origin, dest, via))
+        return ChangeResult(True, "🧭")
 
     async def status_context(self, chat):
         self.asked.append(chat)
@@ -329,6 +336,13 @@ def test_pre_llm_call_hook(loop_thread):
     assert plugin.pre_llm_call(platform="cli", sender_id=str(USER)) is None
     assert plugin.pre_llm_call(platform="telegram", sender_id=str(STRANGER)) is None
     assert eng.asked == [USER]
+
+
+def test_trip_for_tool_calls_engine(loop_thread):
+    eng = ContextEngine()
+    plugin = _plugin_on(loop_thread, eng)
+    assert plugin.trip_for_tool(USER, {"from": "월곡", "to": "교대", "via": "약수"}) == {"ok": True, "result": "🧭"}
+    assert eng.trip_calls == [(USER, "월곡", "교대", "약수")]
 
 
 def test_change_for_tool_maps_result(loop_thread):

@@ -1,4 +1,5 @@
-"""LLM 도구. Hermes LLM이 출근 메이트 데이터를 읽고(조회 3개), 오늘 출근을 고칠 때(commute_change) 쓴다.
+"""LLM 도구. Hermes LLM이 출근 메이트 데이터를 읽고(조회 3개), 오늘 출근을 고치고(commute_change),
+출근 경로가 아닌 구간을 한 번 안내할 때(commute_trip, 12/21) 쓴다.
 
 도구는 부른 사람 자신의 출근만 다룬다(chat_of가 None이면 거절). 경로 자체(역·환승)는 바꾸지 않는다(/start로만).
 commute_change는 엔진의 정정 함수(Engine.change)를 부른다. 규칙은 엔진에 있고, 버튼도 같은 함수를 쓴다.
@@ -71,6 +72,23 @@ SCHEMAS["commute_change"] = {
             "value": {"type": "string", "description": "weekdays: 바꾼 뒤의 요일 전체를 요일 글자로('월화목금') / walk_time: 걷는 분 또는 '걷는 분 뛰는 분'('12' 또는 '12 7') / transfer_time: 분('3')"},
         },
         "required": ["action"],
+    },
+}
+SCHEMAS["commute_trip"] = {
+    "description": (
+        "출근 경로가 아닌 구간을 지금 한 번 안내한다(일회용). 등록된 출근 경로·출근 알림·아침 브리핑은 그대로다. "
+        "출발역·도착역만 주면 봇이 지금부터 가까운 열차 3대 목록을 보내고 카운트다운·환승·하차까지 안내한다. "
+        "환승역 후보가 여럿이면 봇이 버튼으로 묻는다. 결과는 봇이 따로 보내니 너의 답은 한 줄로 짧게 한다. "
+        "일회용 안내는 이 도구로만 하고, 봇 코드·서버 파일을 만들거나 고치지 않는다."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "from": {"type": "string", "description": "출발역 이름(예: '월곡')"},
+            "to": {"type": "string", "description": "도착역 이름(예: '교대')"},
+            "via": {"type": "string", "description": "환승역 이름. 사용자가 어디서 갈아탈지 말했을 때만 넣는다"},
+        },
+        "required": ["from", "to"],
     },
 }
 NOT_YOURS = {"error": "이 대화에서는 출근 정보를 다룰 수 없어요"}
@@ -153,6 +171,10 @@ def today_info(store: Store, chat: int, now: datetime) -> dict:
     if not route:
         return {**out, "registered": False}
     out["commute_day"] = Engine._commute_day(route, sd)
+    trip = store.live_trip(chat, str(sd))
+    if trip is not None:  # 진행 중인 일회용 경로 안내(출근 기록과 따로)
+        origin, dest, _ = Engine._trip_names(trip.route or {})
+        out["trip"] = {**_session_info(store, trip), "from": origin, "to": dest}
     s = store.get_session(chat, str(sd))
     if s is None:
         out["session"] = None
@@ -185,12 +207,17 @@ def history_info(store: Store, chat: int, now: datetime, days: int = 7) -> dict:
 class CommuteTools:
     """Hermes register_tool용 핸들러 묶음. 조회는 호출마다 DB를 새로 연다.
 
-    chat_of: 이 호출을 부른 사람의 chat(허용 목록 밖이면 None). change: (chat, args) → 결과 dict, 엔진 루프에서 정정을 실행한다."""
+    chat_of: 이 호출을 부른 사람의 chat(허용 목록 밖이면 None). change: (chat, args) → 결과 dict, 엔진 루프에서 정정을 실행한다.
+    trip: (chat, args) → 결과 dict, 엔진 루프에서 일회용 경로 안내를 시작한다."""
 
-    def __init__(self, db_path: str, chat_of: Callable[[], int | None], clock=None, change: Callable[[int, dict], dict] | None = None):
+    def __init__(
+        self, db_path: str, chat_of: Callable[[], int | None], clock=None, change: Callable[[int, dict], dict] | None = None,
+        trip: Callable[[int, dict], dict] | None = None,
+    ):
         self.db_path = db_path
         self.chat_of = chat_of
         self.change = change
+        self.trip = trip
         self._now = clock or (lambda: datetime.now(KST))
 
     def _store(self) -> Store:
@@ -229,8 +256,24 @@ class CommuteTools:
                 out = {"ok": False, "error": f"출근 메이트에 닿지 못했어요: {str(e) or type(e).__name__}"}
         return json.dumps(out, ensure_ascii=False)
 
+    def commute_trip(self, args: dict | None = None, **_) -> str:
+        args = {k: v.strip() for k, v in (args or {}).items() if k in ("from", "to", "via") and isinstance(v, str) and v.strip()}
+        chat = self.chat_of()
+        if chat is None or self.trip is None:
+            out = NOT_YOURS if chat is None else {"ok": False, "error": "지금은 안내를 시작할 수 없어요"}
+        elif not (args.get("from") and args.get("to")):
+            out = {"ok": False, "error": "from(출발역)과 to(도착역)가 필요해요"}
+        else:
+            try:
+                out = self.trip(chat, args)
+            except Exception as e:  # 엔진이 이 프로세스에 없음, 시간 초과 등
+                out = {"ok": False, "error": f"출근 메이트에 닿지 못했어요: {str(e) or type(e).__name__}"}
+        return json.dumps(out, ensure_ascii=False)
+
     def handlers(self) -> dict:
         h = {"commute_route": self.commute_route, "commute_today": self.commute_today, "commute_history": self.commute_history}
         if self.change is not None:
             h["commute_change"] = self.commute_change
+        if self.trip is not None:
+            h["commute_trip"] = self.commute_trip
         return h

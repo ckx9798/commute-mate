@@ -8,8 +8,8 @@
 - Hermes의 /status와 겹치지 않게 엔진의 개발자 상태 명령은 /cmstatus로 받는다.
 - 15초 tick, 60초 minute_check, 시작 시 recover를 게이트웨이 이벤트 루프 위의 태스크로 돌린다.
 - 아침 브리핑(매일 07:00, brief/)의 뉴스 요약은 ctx.llm(Hermes 현재 모델)으로 하루 한 번 한다(_brief_complete).
-- LLM 도구 4개를 "commute" 도구 묶음으로 등록한다. 조회 3개(commute_route, commute_today, commute_history)와
-  정정 1개(commute_change). 도구는 부른 사람 자신의 출근만 다룬다(caller_chat).
+- LLM 도구 5개를 "commute" 도구 묶음으로 등록한다. 조회 3개(commute_route, commute_today, commute_history),
+  정정 1개(commute_change), 일회용 경로 안내 1개(commute_trip, 12/21). 도구는 부른 사람 자신의 출근만 다룬다(caller_chat).
 - 도구와 pre_llm_call 훅은 게이트웨이의 다른 스레드에서 불린다. 엔진은 게이트웨이 루프 위에 있으므로
   잡아 둔 루프로 코루틴을 넘겨(run_coroutine_threadsafe) 부른다(CommutePlugin.call).
 - pre_llm_call: 허용 사용자의 메시지마다 출근 메이트 메모(Engine.status_context: 오늘 상태와 GPT의 역할·규칙)를 붙인다.
@@ -367,6 +367,17 @@ class CommutePlugin:
             ],
         }
 
+    def trip_for_tool(self, chat: int, args: dict) -> dict:
+        """commute_trip 도구의 엔진 호출(일회용 경로 안내 시작). 목록·버튼은 엔진이 보내고 여기서는 결과 문구만 돌려준다."""
+        try:
+            r = self.call(
+                lambda: self.engine.start_trip(chat, args.get("from", ""), args.get("to", ""), args.get("via")),
+                timeout=self.change_timeout,
+            )
+        except TimeoutError:
+            return {"ok": False, "pending": True, "error": "아직 처리 중이에요. 다시 부르지 말고, 봇이 보내는 메시지를 확인하라고 안내하세요."}
+        return {"ok": r.ok, "result": r.text}
+
     def pre_llm_call(self, platform: str = "", sender_id: str = "", **_) -> dict | None:
         """Hermes 훅. 허용 사용자의 메시지에 출근 메이트 메모(오늘 상태·역할·규칙)를 붙인다. 출근 전에도 붙인다. 실패하면 아무것도 붙이지 않는다."""
         if (platform or "").strip().lower() != "telegram":
@@ -453,12 +464,15 @@ TOOLSET = "commute"
 
 
 def register_tools(ctx, cfg: PluginConfig, plugin: CommutePlugin | None = None) -> list[str]:
-    """LLM 도구. 조회 3개 + plugin이 있으면 정정(commute_change). 부른 사람(caller_chat)의 출근만 다룬다."""
+    """LLM 도구. 조회 3개 + plugin이 있으면 정정(commute_change)과 일회용 안내(commute_trip). 부른 사람(caller_chat)의 출근만 다룬다."""
     from commute_mate.tools import SCHEMAS, CommuteTools
 
     if cfg.owner is None:
         return []
-    tools = CommuteTools(cfg.db_path, lambda: caller_chat(cfg), change=plugin.change_for_tool if plugin else None)
+    tools = CommuteTools(
+        cfg.db_path, lambda: caller_chat(cfg),
+        change=plugin.change_for_tool if plugin else None, trip=plugin.trip_for_tool if plugin else None,
+    )
     names = []
     for name, handler in tools.handlers().items():
         spec = SCHEMAS[name]
