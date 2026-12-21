@@ -103,9 +103,14 @@ def _row(r: DepartRow) -> str:
     return f"{icon} {hhmm(r.time)}{late}" + (f"  {tail}" if tail else "")
 
 
-def depart_list(left: int, station: str, rows: list[DepartRow], fast: str | None) -> str:
-    """[나가요] 뒤 출발 목록(12/15). 판정하지 않고 열차와 '집에서 나왔다면' 힌트만 보여 주고 사용자가 고른다."""
-    lines = [f"🚪 {hhmm(left)} 출발 · {station}", "", *(_row(r) for r in rows)]
+def _stop_label(trip: bool) -> str:
+    return "그만" if trip else "오늘 그만"
+
+
+def depart_list(left: int, station: str, rows: list[DepartRow], fast: str | None, head: str | None = None) -> str:
+    """[나가요] 뒤 출발 목록(12/15). 판정하지 않고 열차와 '집에서 나왔다면' 힌트만 보여 주고 사용자가 고른다.
+    head: 일회용 안내의 첫 줄(trip_head)."""
+    lines = ([head] if head else []) + [f"🚪 {hhmm(left)} 출발 · {station}", "", *(_row(r) for r in rows)]
     auto = next((r for r in rows if r.auto), None)
     if auto is not None:
         lines += ["", f"안 고르면 {hhmm(auto.time)} 열차로 안내해요"]
@@ -114,8 +119,8 @@ def depart_list(left: int, station: str, rows: list[DepartRow], fast: str | None
     return "\n".join(lines)
 
 
-def depart_picked(left: int, station: str, picked: int, nexts: list[int], fast: str | None) -> str:
-    lines = [f"🚪 {hhmm(left)} 출발 · {station}", "", f"✅ {hhmm(picked)} 열차로 안내할게요"]
+def depart_picked(left: int, station: str, picked: int, nexts: list[int], fast: str | None, head: str | None = None) -> str:
+    lines = ([head] if head else []) + [f"🚪 {hhmm(left)} 출발 · {station}", "", f"✅ {hhmm(picked)} 열차로 안내할게요"]
     if nexts:
         lines.append("다음 열차 " + " · ".join(hhmm(t) for t in nexts))
     if fast:
@@ -123,15 +128,18 @@ def depart_picked(left: int, station: str, picked: int, nexts: list[int], fast: 
     return "\n".join(lines)
 
 
-def depart_buttons(sid: int, version: int, rows: list[DepartRow]) -> list:
+def depart_buttons(sid: int, version: int, rows: list[DepartRow], trip: bool = False) -> list:
     return [
         [(hhmm(r.time), cb(sid, version, f"tg-{r.key}")) for r in rows],
-        [("탔어요", cb(sid, version, "board")), ("오늘 그만", cb(sid, version, "cancel"))],
+        [("탔어요", cb(sid, version, "board")), (_stop_label(trip), cb(sid, version, "cancel"))],
     ]
 
 
-def picked_buttons(sid: int, version: int) -> list:
-    return [[("다른 열차", cb(sid, version, "repick")), ("탔어요", cb(sid, version, "board"))], [("오늘 그만", cb(sid, version, "cancel"))]]
+def picked_buttons(sid: int, version: int, trip: bool = False) -> list:
+    return [
+        [("다른 열차", cb(sid, version, "repick")), ("탔어요", cb(sid, version, "board"))],
+        [(_stop_label(trip), cb(sid, version, "cancel"))],
+    ]
 
 
 def fast_line(fast: tuple[str, str, str]) -> str:
@@ -144,10 +152,10 @@ def platform(board_time: int, fast: tuple[str, str, str] | None = None) -> str:
     return f"{text}\n{fast_line(fast)}" if fast is not None else text
 
 
-def countdown_buttons(sid: int, version: int) -> list:
+def countdown_buttons(sid: int, version: int, trip: bool = False) -> list:
     return [
         [("탔어요", cb(sid, version, "board")), ("다음 열차 탈게요", cb(sid, version, "next"))],
-        [("오늘 그만", cb(sid, version, "cancel"))],
+        [(_stop_label(trip), cb(sid, version, "cancel"))],
     ]
 
 
@@ -179,8 +187,8 @@ def boarded(
     return "\n".join(lines)
 
 
-def boarded_buttons(sid: int, version: int) -> list:
-    return [[("다른 열차 탔어요", cb(sid, version, "other"))], [("오늘 그만", cb(sid, version, "cancel"))]]
+def boarded_buttons(sid: int, version: int, trip: bool = False) -> list:
+    return [[("다른 열차 탔어요", cb(sid, version, "other"))], [(_stop_label(trip), cb(sid, version, "cancel"))]]
 
 
 def alight1(alight: str, at_station: str, eta: int, basis: str, delay: int, transfer: str | None = None) -> str:

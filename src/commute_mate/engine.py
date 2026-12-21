@@ -90,6 +90,7 @@ class EngineConfig:
     ping_lead_s: int = 15 * 60
     margin_s: int = 60
     budget: int = 900
+    trip_budget: int = 600  # 일회용 안내는 그날 위치 조회가 이만큼이면 시간표로만(출근 몫을 남긴다)
     invite_code: str | None = None  # t.me/봇?start=코드 로 들어오면 가입. 없으면 허용 목록 사람만 쓴다
     max_members: int = 10  # 가입 인원 상한(허용 목록 사람은 세지 않는다). 실시간 조회 한도를 나눠 쓴다
 
@@ -197,6 +198,13 @@ class Engine:
         return (route.get("leg2") or route)["stations"][-1]["name"]
 
     @staticmethod
+    def _trip_names(route: dict) -> tuple[str, str, tuple[str, str] | None]:
+        """(출발역, 최종역, (환승역, 갈아탈 호선 안내 이름) 또는 None). 일회용 안내 머리 줄·상태 메모에 쓴다."""
+        lr2 = route.get("leg2")
+        xfer = (route["stations"][-1]["name"], M.line_label(lr2["line"])) if lr2 else None
+        return route["stations"][0]["name"], Engine._final_name(route), xfer
+
+    @staticmethod
     def _session_leg(s: Session) -> int:
         if s.state is State.TRANSFERRING:
             return 1
@@ -244,14 +252,17 @@ class Engine:
         await self._dev("start", f"봇이 시작됐어요. 처리 중이던 발송 {n}건을 미확인으로 돌렸어요.", every_s=0)
 
     # ------------------------------------------------------------------ 컨텍스트
-    async def _ctx(self, chat: int, sd: date, leg: int = 0) -> Ctx | None:
-        key = (chat, str(sd), leg)
+    async def _ctx(self, chat: int, sd: date, leg: int = 0, s: Session | None = None) -> Ctx | None:
+        """열차 정보. s가 일회용 세션이면 등록 경로 대신 세션의 경로 사본으로 계산하고 캐시도 세션마다 따로 둔다."""
+        trip = s is not None and s.kind == "trip"
+        key = (chat, f"{sd}#{s.id}" if trip else str(sd), leg)  # type: ignore[union-attr]
         if key in self._ctxs:
             return self._ctxs[key]
-        route = self.store.get_route(chat)
+        route = s.route if trip else self.store.get_route(chat)  # type: ignore[union-attr]
         if not route:
             return None
-        route = await self._fill_transfer(chat, route)
+        if not trip:
+            route = await self._fill_transfer(chat, route)
         lr = route if leg == 0 else route.get("leg2")
         if not lr:
             return None
@@ -380,6 +391,9 @@ class Engine:
             return
         ctx.last_fetch = now
         day = str(ctx.sdate)
+        if s.kind == "trip" and self.store.api_count(day) >= self.cfg.trip_budget:
+            await self._dev("trip_budget", f"오늘 위치 조회 {self.cfg.trip_budget}건 도달. 일회용 안내는 시간표 기준으로만 계산해요.", every_s=86400)
+            return
         if self.store.api_count(day) >= self.cfg.budget:
             await self._dev("budget", f"오늘 위치 조회 {self.cfg.budget}건 도달. 시간표 기준으로만 계산해요.", every_s=86400)
             return
@@ -450,12 +464,12 @@ class Engine:
         if s.state is State.TRANSFERRING and now - (s.xfer_at or now) > TRANSFER_GIVEUP_S:
             s2, _ = apply(s, Ev.EXPIRE, now)
             self.store.save_session(s2)
-            await self._send(s2, "giveup", 1, "환승 안내를 마칠게요. 열차를 타셨으면 [탔어요]를 눌러 주세요.", M.countdown_buttons(s2.id, s2.version))
+            await self._send(s2, "giveup", 1, "환승 안내를 마칠게요. 열차를 타셨으면 [탔어요]를 눌러 주세요.", M.countdown_buttons(s2.id, s2.version, trip=s2.kind == "trip"))
             return
-        ctx = await self._ctx(s.chat_id, sd, self._session_leg(s))
+        ctx = await self._ctx(s.chat_id, sd, self._session_leg(s), s=s)
         if ctx is None:
             if s.state in (State.DEPARTING, State.TRANSFERRING):
-                await self._send(s, "noctx", 1, "😓 열차 정보를 아직 못 받았어요. 계속 다시 시도할게요. 열차를 타면 [탔어요]를 눌러 주세요.", M.countdown_buttons(s.id, s.version))
+                await self._send(s, "noctx", 1, "😓 열차 정보를 아직 못 받았어요. 계속 다시 시도할게요. 열차를 타면 [탔어요]를 눌러 주세요.", M.countdown_buttons(s.id, s.version, trip=s.kind == "trip"))
             return
         await self._maybe_poll(s, ctx, now)
         if s.state is State.DEPARTING:
@@ -538,14 +552,18 @@ class Engine:
         lh = s.left_home_at if s.left_home_at is not None else now
         fast = M.fast_line(f) if (f := self._fast(ctx)) else None
         station = ctx.names[ctx.path[0]]
+        trip = s.kind == "trip"
+        head = M.trip_head(*self._trip_names(ctx.route)) if trip else None
         ups = self._upcoming(ctx, now, keep=held.key)
         if s.target_judgment == USER_TARGET:
             nexts = [self._board_exp(ctx, c, now) for c in ups if c.board_dep > held.board_dep][:2]
-            return M.depart_picked(lh, station, self._board_exp(ctx, held, now), nexts, fast), M.picked_buttons(s.id, s.version)
+            text = M.depart_picked(lh, station, self._board_exp(ctx, held, now), nexts, fast, head=head)
+            return text, M.picked_buttons(s.id, s.version, trip=trip)
         shown = ups[:3]
         if held not in shown:
             shown.append(held)  # 자동 열차가 3대 밖이면 한 줄 더
-        labels = now < lh + ctx.route["walk_s"]  # 걷는 시간이 지나면(역에 닿았을 시각) 라벨을 뗀다
+        # 걷는 시간이 지나면(역에 닿았을 시각) 라벨을 뗀다. 일회용은 처음부터 라벨이 없다(12/21)
+        labels = not trip and now < lh + ctx.route["walk_s"]
         rows = [
             M.DepartRow(
                 self._board_exp(ctx, c, now), self._delay(ctx, c, now)[0],
@@ -553,7 +571,7 @@ class Engine:
             )
             for c in shown
         ]
-        return M.depart_list(lh, station, rows, fast), M.depart_buttons(s.id, s.version, rows)
+        return M.depart_list(lh, station, rows, fast, head=head), M.depart_buttons(s.id, s.version, rows, trip=trip)
 
     async def _tick_departing(self, s: Session, ctx: Ctx, now: int) -> None:
         """출발 목록(12/15). 봇은 [나가요]를 어디서 눌렀는지 몰라 걷는 시간으로 열차를 버리지 않는다.
@@ -562,7 +580,7 @@ class Engine:
         if now - lh > DEPART_GIVEUP_S:
             s2, _ = apply(s, Ev.EXPIRE, now)
             self.store.save_session(s2)
-            await self._send(s2, "giveup", 1, "출발 안내를 마칠게요. 열차를 타셨으면 [탔어요]를 눌러 주세요.", M.countdown_buttons(s2.id, s2.version))
+            await self._send(s2, "giveup", 1, "출발 안내를 마칠게요. 열차를 타셨으면 [탔어요]를 눌러 주세요.", M.countdown_buttons(s2.id, s2.version, trip=s2.kind == "trip"))
             return
         held = ctx.by_key.get(s.target_key) if s.target_key else None
         # 1) 목표 열차가 떠났으면 탄 걸로 본다. 사용자가 고른 열차면 "어느 열차?"를 묻지 않는다
@@ -574,10 +592,13 @@ class Engine:
         # 2) 목표가 없으면 자동 열차를 정한다: 뛰면 탈 수 있는 첫 열차(목록 보통 2번째 줄)
         if held is None:
             ups = self._upcoming(ctx, now)
-            labeled = [(TrainETA(c.key, c.train_no, self._board_exp(ctx, c, now), "tt"), self._pace(ctx, s, c, now)) for c in ups]
-            auto = auto_train(labeled)
+            if s.kind == "trip":  # 일회용: 걷기·뛰기 개념이 없어 출근에서 보통 나오는 결과(2번째 줄)로 고정(12/21)
+                auto = ups[1] if len(ups) >= 2 else (ups[0] if ups else None)
+            else:
+                labeled = [(TrainETA(c.key, c.train_no, self._board_exp(ctx, c, now), "tt"), self._pace(ctx, s, c, now)) for c in ups]
+                auto = auto_train(labeled)
             if auto is None:
-                await self._send(s, "notrain", 1, M.NO_TRAIN, M.countdown_buttons(s.id, s.version))
+                await self._send(s, "notrain", 1, M.NO_TRAIN, M.countdown_buttons(s.id, s.version, trip=s.kind == "trip"))
                 return
             s = replace(s, target_key=auto.key, target_judgment=AUTO_TARGET)
             self.store.save_session(s)
@@ -599,7 +620,7 @@ class Engine:
         # 4) 목표 열차가 승강장에 들어오면 새 메시지로 한 번
         board_at = self._board_exp(ctx, held, now)
         if now >= board_at:
-            await self._send(s, f"platform:{held.key}", 1, M.platform(board_at, self._fast(ctx)), M.countdown_buttons(s.id, s.version))
+            await self._send(s, f"platform:{held.key}", 1, M.platform(board_at, self._fast(ctx)), M.countdown_buttons(s.id, s.version, trip=s.kind == "trip"))
             return
         # 5) 3·2·1분 알림은 새 메시지(진동이 와야 한다)
         slots = countdown_slots(held.key, board_at)
@@ -613,7 +634,7 @@ class Engine:
         """출발 목록·환승 목록의 시각 버튼. 걷는 시간으로 거절하지 않는다(역 근처일 수 있다). 이미 떠난 열차만 거절."""
         if s.state not in (State.DEPARTING, State.TRANSFERRING):
             return M.STALE
-        ctx = await self._ctx(s.chat_id, sd, self._session_leg(s))
+        ctx = await self._ctx(s.chat_id, sd, self._session_leg(s), s=s)
         c = ctx.by_key.get(key) if ctx else None
         if c is None:
             return M.STALE
@@ -654,7 +675,7 @@ class Engine:
         note = None
         lr2 = ctx.route.get("leg2")
         if s2.leg == 0 and lr2:
-            note = (M.line_label(lr2["line"]), lr2["stations"][-1]["name"], await self._leg2_eta(s2.chat_id, ctx.sdate, c.alight_arr + d, now))
+            note = (M.line_label(lr2["line"]), lr2["stations"][-1]["name"], await self._leg2_eta(s2, ctx.sdate, c.alight_arr + d, now))
         # 탑승 처리 때 이미 1차 알림 시각이면(늦은 탑승) 1차는 건너뛴다. 탑승 답장이 도착 예정을 알려 준다
         if slots[0].kind == "alight1" and slots[0].at <= now:
             self.store.expire(s2.id, s2.version, "alight1", 1)
@@ -662,7 +683,7 @@ class Engine:
         text = M.boarded(
             mode, self._board_exp(ctx, c, now), c.train_no, ctx.names[ctx.path[-1]], eta, max(slots[0].at, now), basis, d, transfer=note,
         )
-        await self._send(s2, "boarded", 1, text, M.boarded_buttons(s2.id, s2.version))
+        await self._send(s2, "boarded", 1, text, M.boarded_buttons(s2.id, s2.version, trip=s2.kind == "trip"))
         self.store.log_event(s2.id, "boarded", {"mode": mode, "train": c.key})
         return s2
 
@@ -675,8 +696,8 @@ class Engine:
             None,
         )
 
-    async def _leg2_eta(self, chat: int, sd: date, arrive_at: int, now: int) -> int | None:
-        ctx2 = await self._ctx(chat, sd, 1)
+    async def _leg2_eta(self, s: Session, sd: date, arrive_at: int, now: int) -> int | None:
+        ctx2 = await self._ctx(s.chat_id, sd, 1, s=s)
         if ctx2 is None:
             return None
         c2 = self._leg2_pick(ctx2, arrive_at + ctx2.leg["transfer_s"], now)
@@ -702,11 +723,11 @@ class Engine:
         if s.target_judgment == USER_TARGET:
             nexts = [self._board_exp(ctx, c, now) for c in ups if c.board_dep > held.board_dep][:2]
             text = M.transfer_picked(*head, self._board_exp(ctx, held, now), nexts, dest, dest_eta)
-            return text, M.picked_buttons(s.id, s.version)
+            return text, M.picked_buttons(s.id, s.version, trip=s.kind == "trip")
         shown = ups[:3]
         if held not in shown:
             shown.append(held)  # 자동 열차가 3대 밖이면 한 줄 더
-        labels = now < ready
+        labels = now < ready and s.kind != "trip"  # 일회용은 처음부터 라벨이 없다(12/21)
         rows = [
             M.DepartRow(
                 self._board_exp(ctx, c, now), self._delay(ctx, c, now)[0],
@@ -714,7 +735,7 @@ class Engine:
             )
             for c in shown
         ]
-        return M.transfer_list(*head, rows, dest, dest_eta), M.depart_buttons(s.id, s.version, rows)
+        return M.transfer_list(*head, rows, dest, dest_eta), M.depart_buttons(s.id, s.version, rows, trip=s.kind == "trip")
 
     async def _tick_transferring(self, s: Session, ctx: Ctx, now: int) -> None:
         lr = ctx.leg
@@ -729,7 +750,7 @@ class Engine:
         )
         target = held if keep else pick
         if target is None:
-            await self._send(s, "notrain", 1, M.NO_TRAIN, M.countdown_buttons(s.id, s.version))
+            await self._send(s, "notrain", 1, M.NO_TRAIN, M.countdown_buttons(s.id, s.version, trip=s.kind == "trip"))
             return
         text, buttons = self._transfer_view(s, ctx, target, now)
         # 봇이 목표를 바꾸면 새 메시지(알림이 울리게). 사용자가 고르거나 [다른 열차]로 비운 뒤에는 같은 메시지를 고쳐 쓴다
@@ -773,7 +794,7 @@ class Engine:
                 s2, _ = apply(s, Ev.TRANSFER, min(now, c.alight_arr + d))
                 self.store.save_session(s2)
                 self.store.log_event(s2.id, "transfer", {"from": c.key})
-                ctx2 = await self._ctx(s2.chat_id, ctx.sdate, 1)
+                ctx2 = await self._ctx(s2.chat_id, ctx.sdate, 1, s=s2)
                 if ctx2 is not None:
                     await self._maybe_poll(s2, ctx2, now)
                     await self._tick_transferring(s2, ctx2, now)
@@ -802,7 +823,7 @@ class Engine:
             s2, _ = apply(s, Ev.BOARD, now)
             self.store.save_session(s2)
             return "확인했어요"
-        ctx = await self._ctx(s.chat_id, sd, self._session_leg(s))
+        ctx = await self._ctx(s.chat_id, sd, self._session_leg(s), s=s)
         if ctx is None:
             await self.msgr.send(s.chat_id, "열차 정보를 아직 못 받았어요. 잠시 뒤 다시 눌러 주세요.")
             return None
@@ -902,14 +923,15 @@ class Engine:
 
     async def _change(
         self, chat: int, action: str, train: str | None = None, time: str | None = None, value: str | None = None,
+        sess: Session | None = None,
     ) -> ChangeResult:
-        """chat 잠금을 잡은 채로 부른다."""
+        """chat 잠금을 잡은 채로 부른다. sess: 버튼이 들고 온 세션(없으면 그날 세션). 옛 출근 버튼이 일회용 안내를 고치지 않게 한다."""
         if action not in CHANGE_ACTIONS:
             return ChangeResult(False, M.UNKNOWN_ACTION)
         if not self._ok(chat) or self.store.get_route(chat) is None:
             return ChangeResult(False, M.NO_ROUTE)
         sd, now = self._now()
-        s = self.store.get_session(chat, str(sd))
+        s = sess if sess is not None else self.store.get_session(chat, str(sd))
         if action == "go":
             return await self._change_go(chat, s, sd, now, time)
         if action == "depart_time":
@@ -946,8 +968,9 @@ class Engine:
             s2, ok = apply(s, Ev.CANCEL if action == "stop" else Ev.UNBOARD, now)
             if not ok:
                 return ChangeResult(False, M.cant_change(s.state.value))
-            return await self._commit(s, s2, sd, now, action, M.CANCELLED if action == "stop" else M.UNBOARDED)
-        ctx = await self._ctx(chat, sd, self._session_leg(s))
+            stopped = M.TRIP_STOPPED if s.kind == "trip" else M.CANCELLED
+            return await self._commit(s, s2, sd, now, action, stopped if action == "stop" else M.UNBOARDED)
+        ctx = await self._ctx(chat, sd, self._session_leg(s), s=s)
         if ctx is None:
             return ChangeResult(False, M.TRAIN_INFO_PENDING)
         c = self._resolve(ctx, s, train, now)
@@ -1427,7 +1450,7 @@ class Engine:
         if action.startswith("pk-"):
             fix = ("boarded", action[3:])
         if fix:
-            r = await self._change(s.chat_id, fix[0], fix[1])
+            r = await self._change(s.chat_id, fix[0], fix[1], sess=s)
             return None if r.ok else r.text
         if action == "board":
             return await self._tap_board(s, sd, now)
@@ -1437,7 +1460,7 @@ class Engine:
                 self.store.save_session(s2)
                 self.store.mark_acked(s.id, s.version)
             return "확인했어요"
-        ctx = await self._ctx(s.chat_id, sd, self._session_leg(s))
+        ctx = await self._ctx(s.chat_id, sd, self._session_leg(s), s=s)
         if ctx is None:
             return M.TRAIN_INFO_PENDING
         if action == "other":

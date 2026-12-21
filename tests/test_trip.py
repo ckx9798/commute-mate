@@ -1,11 +1,20 @@
 """일회용 경로 안내(12/21): 경로 만들기, 일회용 세션 안내, 시작, 지금 세션 고르기."""
 
+from dataclasses import replace as dc_replace
+
 from commute_mate import messages as M
+from commute_mate.clock import FakeClock
 from commute_mate.domain.onboarding import UPDN_FOR_INOUT
+from commute_mate.domain.session import State
 from commute_mate.domain.stations import Station
+from commute_mate.engine import Engine, EngineConfig
+from commute_mate.messenger.fake import FakeMessenger
+from commute_mate.store import Store
 from commute_mate.transfer_info import transfer_seconds
 from commute_mate.trip import TripPlanner
-from tests.test_engine import LINE, LINE_SL, FakeDirectory
+from tests.test_engine import (
+    DEV, LINE, LINE_SL, ROUTE, ROUTE_X, USER, FakeDirectory, FakePositions, FakeTimetables, cb_for, kst, run_until,
+)
 
 LINE_SL2 = [Station(s.cd, "구로디지털단지" if s.cd == "4403" else s.name, s.fr, s.line) for s in LINE_SL]  # 환승역 후보가 둘
 LINE7 = [Station(f"27{n}", name, str(n), "07호선") for n, name in ((50, "가산"), (51, "철산"), (52, "광명사거리"))]  # 이어지는 역 없음
@@ -84,3 +93,125 @@ async def test_route_default_transfer_and_failures():
     assert await pl.route(opt) == M.TRIP_RETRY
     d.inout_none, d.trains = False, False
     assert await pl.route(opt) == M.TRIP_NO_TRAINS
+
+
+# ---------------------------------------------------------------- 일회용 세션 안내
+
+
+def trip_route(base):
+    """등록 경로에서 출근 전용 값을 빼고 걷기·뛰기 0초로 만든 일회용 경로."""
+    return {**{k: v for k, v in base.items() if k not in ("distance_m", "depart_time", "weekdays", "baseline")}, "walk_s": 0, "run_s": 0}
+
+
+TRIP, TRIP_X = trip_route(ROUTE), trip_route(ROUTE_X)
+SAT = "2026-12-12"
+
+
+def make_env(when=None, directory=None, **cfg):
+    clock = FakeClock(when or kst(2026, 12, 12, 7, 50))  # 기본은 토요일: 출근 알림이 끼지 않는다
+    store = Store(":memory:")
+    store.save_route(USER, ROUTE)
+    msgr, pos = FakeMessenger(), FakePositions()
+    pos.fail = True
+    eng = Engine(store, msgr, clock, FakeTimetables(), pos, directory or TripDirectory(),
+                 EngineConfig(allowed={USER, DEV}, dev_chat_id=DEV, **cfg))
+    return eng, store, msgr, clock, pos
+
+
+async def begin(eng, store, route=TRIP):
+    sd, now = eng._now()
+    t = store.create_trip(USER, str(sd), route, now)
+    await eng.tick()
+    return t
+
+
+async def test_trip_list_has_no_labels_and_auto_is_second():
+    eng, store, msgr, *_ = make_env()
+    await begin(eng, store)
+    sent = [x for x in msgr.sent if x.text.startswith("🧭")][0]
+    assert sent.text.split("\n") == [
+        "🧭 신도림 → 신림", "🚪 07:50 출발 · 신도림", "", "▫️ 08:00", "▫️ 08:04  자동", "▫️ 08:08", "", "안 고르면 08:04 열차로 안내해요",
+    ]
+    assert [[t for t, _ in row] for row in sent.buttons] == [["08:00", "08:04", "08:08"], ["탔어요", "그만"]]
+    assert store.get_session(USER, SAT) is None  # 출근 세션은 생기지 않는다
+
+
+async def test_trip_single_train_is_auto():
+    eng, store, msgr, *_ = make_env(kst(2026, 12, 12, 8, 54))
+    await begin(eng, store)
+    assert "▫️ 08:56  자동" in [x for x in msgr.sent if x.text.startswith("🧭")][0].text
+
+
+async def test_trip_picked_view_keeps_head_and_stop_label():
+    eng, store, msgr, *_ = make_env()
+    await begin(eng, store)
+    listing = [x for x in msgr.sent if x.text.startswith("🧭")][0]
+    await eng.on_callback(USER, listing.buttons[0][2][1])  # 08:08 시각 버튼
+    assert listing.edits[-1].split("\n")[:4] == ["🧭 신도림 → 신림", "🚪 07:50 출발 · 신도림", "", "✅ 08:08 열차로 안내할게요"]
+    assert [t for t, _ in listing.buttons[-1]] == ["그만"]
+
+
+async def test_trip_full_ride_with_transfer():
+    eng, store, msgr, clock, _ = make_env()
+    t = await begin(eng, store, TRIP_X)
+    assert msgr.texts(USER)[0].startswith("🧭 신도림 → 서울대벤처타운 (신림에서 신림선 환승)\n")
+    await run_until(eng, clock, kst(2026, 12, 12, 8, 30))
+    s = store.get_session_by_id(t.id)
+    assert s.state is State.DONE
+    xfer = [x for x in msgr.sent if x.text.startswith("🔁")][0]
+    assert all(line.startswith("▫️") for line in xfer.text.split("\n")[2:5])  # 환승 목록도 라벨 없음
+    assert msgr.texts(USER)[-1] == M.END
+    assert store.get_route(USER) == ROUTE  # 등록 경로는 그대로
+
+
+async def test_trip_uses_its_own_route():
+    eng, store, msgr, clock, _ = make_env()
+    short = trip_route({**ROUTE, "alight_cd": "0231", "stations": ROUTE["stations"][:4]})  # 신도림 → 신대방
+    await begin(eng, store, short)
+    await run_until(eng, clock, kst(2026, 12, 12, 8, 6))
+    boarded = [t for t in msgr.texts(USER) if "탄 걸로 볼게요" in t][0]
+    assert "신대방" in boarded and "신림" not in boarded
+
+
+async def test_trip_survives_restart():
+    eng, store, msgr, clock, pos = make_env()
+    t = await begin(eng, store)
+    eng2 = Engine(store, msgr, clock, FakeTimetables(), pos, TripDirectory(), EngineConfig(allowed={USER, DEV}, dev_chat_id=DEV))
+    await run_until(eng2, clock, kst(2026, 12, 12, 8, 6))
+    s = store.get_session_by_id(t.id)
+    assert s.state is State.RIDING and s.train_key.startswith("2101@")  # 08:04 자동 열차
+
+
+async def test_trip_no_train_offers_stop():
+    eng, store, msgr, *_ = make_env(kst(2026, 12, 12, 9, 30))  # 시험 시간표의 마지막 열차는 08:56
+    await begin(eng, store)
+    assert msgr.sent[-1].text == M.NO_TRAIN and [t for t, _ in msgr.sent[-1].buttons[-1]] == ["그만"]
+
+
+async def test_trip_stop_button():
+    eng, store, msgr, *_ = make_env()
+    t = await begin(eng, store)
+    await eng.on_callback(USER, cb_for(msgr, "cancel"))
+    assert store.get_session_by_id(t.id).state is State.CANCELLED and M.TRIP_STOPPED in msgr.texts(USER)
+
+
+async def test_old_commute_stop_button_leaves_trip_alone():
+    eng, store, msgr, *_ = make_env(kst(2026, 12, 9, 7, 50))  # 수요일
+    c = store.get_or_create_session(USER, "2026-12-09")
+    store.save_session(dc_replace(c, state=State.DONE))
+    t = await begin(eng, store)
+    assert await eng.on_callback(USER, M.cb(c.id, c.version, "cancel")) == M.ALREADY_DONE
+    assert store.get_session_by_id(t.id).state is State.DEPARTING
+
+
+async def test_trip_realtime_stops_at_600_commute_goes_on():
+    eng, store, msgr, clock, pos = make_env()
+    pos.fail = False
+    for _ in range(600):
+        store.record_api(SAT, "position", True)
+    await begin(eng, store)
+    assert pos.calls == 0
+    c = dc_replace(store.get_or_create_session(USER, SAT), state=State.DEPARTING, left_home_at=eng._now()[1])
+    store.save_session(c)
+    await eng.tick()
+    assert pos.calls == 1  # 출근은 900까지 쓴다
