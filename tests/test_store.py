@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from commute_mate.domain.session import State
 from commute_mate.store import Store
 
@@ -147,6 +149,51 @@ def test_delete_user_clears_brief_state():
     s.set_brief_off(1, True)
     s.daily_claim(1, "2026-12-16", "brief")
     s.set_registered(2, date(2026, 12, 15))
+    s.kv_set("trip_ask:1", "x")
     s.delete_user(1)
     assert s.registered_on(1) is None and not s.brief_off(1) and s.daily_status(1, "2026-12-16", "brief") is None
+    assert s.kv_get("trip_ask:1") is None
     assert s.registered_on(2) == date(2026, 12, 15)
+
+
+def test_trips_live_beside_commute():
+    st = store()
+    c = st.get_or_create_session(10, "2026-12-09")
+    t1 = st.create_trip(10, "2026-12-09", {"line": "02호선"}, 100)
+    t2 = st.create_trip(10, "2026-12-09", {"line": "02호선"}, 200)
+    assert len({c.id, t1.id, t2.id}) == 3
+    assert t1.kind == "trip" and t1.state is State.DEPARTING and t1.left_home_at == 100 and t1.route == {"line": "02호선"}
+    assert st.get_session(10, "2026-12-09").id == c.id and st.get_or_create_session(10, "2026-12-09").id == c.id
+    assert len(st.sessions_on("2026-12-09")) == 3
+    assert st.live_trip(10, "2026-12-09").id == t2.id
+    st.save_session(replace(t2, state=State.DONE))
+    assert st.live_trip(10, "2026-12-09").id == t1.id
+    st.save_session(replace(t1, state=State.CANCELLED))
+    assert st.live_trip(10, "2026-12-09") is None
+
+
+def test_recent_sessions_skip_trips():
+    st = store()
+    st.get_or_create_session(10, "2026-12-09")
+    st.create_trip(10, "2026-12-09", {}, 0)
+    assert [s.kind for s in st.recent_sessions(10, "2026-12-01")] == ["commute"]
+
+
+def test_old_sessions_table_moves_over(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "old.db")
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, date TEXT NOT NULL, "
+               "state TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT, UNIQUE(chat_id, date))")
+    db.execute("INSERT INTO sessions VALUES (7, 10, '2026-12-09', 'done', ?, NULL)",
+               ('{"chat_id": 10, "date": "2026-12-09", "state": "done", "version": 2}',))
+    db.commit()
+    db.close()
+    st = Store(path)
+    old = st.get_session(10, "2026-12-09")
+    assert old.id == 7 and old.kind == "commute" and old.state is State.DONE and old.version == 2
+    assert st.get_or_create_session(10, "2026-12-09").id == 7  # 출근은 여전히 사람·날짜당 하나
+    trip = st.create_trip(10, "2026-12-09", {}, 0)  # 같은 날 일회용은 막히지 않는다
+    assert trip.id > 7
+    Store(path)  # 두 번 열어도 다시 옮기지 않는다

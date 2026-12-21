@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 
 
@@ -75,6 +75,8 @@ class Session:
     quiet_before: int | None = None  # 이 시각(운행일 초)보다 이른 알림 슬롯은 보내지 않는다(정정·되돌리기 뒤)
     depart_at: int | None = None  # 오늘만 바꾼 출발 시각(운행일 초). 없으면 경로의 depart_time
     unboarded_key: str | None = None  # [아직 안 탔어요]로 탑승을 푼 열차. 이미 떠났으면 다시 목표로 잡지 않는다
+    kind: str = "commute"  # commute: 등록 경로의 하루 출근 / trip: 일회용 경로 안내(경로 사본을 route에 들고 다닌다)
+    route: dict | None = field(default=None, hash=False)  # 일회용 경로 사본. 출근 세션은 None(등록 경로를 쓴다)
 
 
 def snapshot(s: Session) -> str:

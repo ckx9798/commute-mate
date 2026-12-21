@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS routes (chat_id INTEGER PRIMARY KEY, data TEXT NOT NU
 CREATE TABLE IF NOT EXISTS onboarding (chat_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS sessions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, date TEXT NOT NULL,
-  state TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT, UNIQUE(chat_id, date));
+  kind TEXT NOT NULL DEFAULT 'commute', state TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS outbox (
   session_id INTEGER NOT NULL, version INTEGER NOT NULL, kind TEXT NOT NULL, seq INTEGER NOT NULL,
   status TEXT NOT NULL, claimed_at TEXT, sent_at TEXT, message_id INTEGER, acked_at TEXT,
@@ -49,6 +49,30 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=1000")
         self.db.executescript(SCHEMA)
+        self._migrate_sessions()
+
+    def _migrate_sessions(self) -> None:
+        """12/21 일회용 안내 전 테이블(UNIQUE(chat_id, date)가 열에 박혀 있음)을 kind 열이 있는 새 테이블로 한 번 옮긴다.
+        id는 그대로 둔다(발송 기록·이벤트가 id로 이어진다). 출근은 사람·날짜당 하나를 부분 인덱스로 지킨다."""
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(sessions)")}
+        if "kind" not in cols:
+            self.db.execute("BEGIN")
+            try:
+                self.db.execute(
+                    "CREATE TABLE sessions_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, date TEXT NOT NULL, "
+                    "kind TEXT NOT NULL DEFAULT 'commute', state TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT)"
+                )
+                self.db.execute(
+                    "INSERT INTO sessions_v2 (id, chat_id, date, kind, state, data, updated_at) "
+                    "SELECT id, chat_id, date, 'commute', state, data, updated_at FROM sessions"
+                )
+                self.db.execute("DROP TABLE sessions")
+                self.db.execute("ALTER TABLE sessions_v2 RENAME TO sessions")
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS sessions_commute_day ON sessions(chat_id, date) WHERE kind='commute'")
 
     # ---- routes / onboarding ----
     def save_route(self, chat_id: int, route: dict) -> None:
@@ -98,7 +122,7 @@ class Store:
             for table in ("members", "routes", "onboarding"):
                 self.db.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))
             self.db.execute("DELETE FROM daily_outbox WHERE chat_id=?", (chat_id,))
-            for key in ("home_loc", "registered", "brief_off"):
+            for key in ("home_loc", "registered", "brief_off", "trip_ask"):
                 self.db.execute("DELETE FROM kv WHERE k=?", (f"{key}:{chat_id}",))
             self.db.execute("COMMIT")
         except Exception:
@@ -115,7 +139,8 @@ class Store:
         return Session(**d)
 
     def get_session(self, chat_id: int, date: str) -> Session | None:
-        r = self.db.execute("SELECT id, data FROM sessions WHERE chat_id=? AND date=?", (chat_id, date)).fetchone()
+        """그날 출근 세션. 일회용 안내는 live_trip·get_session_by_id로 본다."""
+        r = self.db.execute("SELECT id, data FROM sessions WHERE chat_id=? AND date=? AND kind='commute'", (chat_id, date)).fetchone()
         return self._to_session(r) if r else None
 
     def get_session_by_id(self, sid: int) -> Session | None:
@@ -127,11 +152,29 @@ class Store:
         if s:
             return s
         draft = Session(id=0, chat_id=chat_id, date=date, state=State.PINGED)
-        cur = self.db.execute(
-            "INSERT OR IGNORE INTO sessions (chat_id, date, state, data, updated_at) VALUES (?,?,?,?,?)",
+        self.db.execute(
+            "INSERT OR IGNORE INTO sessions (chat_id, date, kind, state, data, updated_at) VALUES (?,?,'commute',?,?,?)",
             (chat_id, date, draft.state.value, self._dump(draft), _utc()),
         )
         return self.get_session(chat_id, date)  # type: ignore[return-value]
+
+    def create_trip(self, chat_id: int, date: str, route: dict, left_home_at: int) -> Session:
+        """일회용 경로 안내 세션. 출발 상태(DEPARTING)로 시작하고 경로 사본을 함께 저장한다. 하루에 여러 개일 수 있다."""
+        draft = Session(id=0, chat_id=chat_id, date=date, state=State.DEPARTING, left_home_at=left_home_at, kind="trip", route=route)
+        cur = self.db.execute(
+            "INSERT INTO sessions (chat_id, date, kind, state, data, updated_at) VALUES (?,?,'trip',?,?,?)",
+            (chat_id, date, draft.state.value, self._dump(draft), _utc()),
+        )
+        return self.get_session_by_id(cur.lastrowid)  # type: ignore[arg-type, return-value]
+
+    def live_trip(self, chat_id: int, date: str) -> Session | None:
+        """그날 진행 중인(출발·탑승·하차·환승) 일회용 안내. 여럿이면 가장 나중 것."""
+        r = self.db.execute(
+            "SELECT id, data FROM sessions WHERE chat_id=? AND date=? AND kind='trip' "
+            "AND state IN ('departing','riding','alighting','transferring') ORDER BY id DESC LIMIT 1",
+            (chat_id, date),
+        ).fetchone()
+        return self._to_session(r) if r else None
 
     @staticmethod
     def _dump(s: Session) -> str:
@@ -149,8 +192,10 @@ class Store:
             self.db.execute(f"DELETE FROM {table} WHERE {col}=?", (sid,))
 
     def recent_sessions(self, chat_id: int, since: str) -> list[Session]:
-        """since(운행일 YYYY-MM-DD) 이후 세션, 최근 날짜부터."""
-        rows = self.db.execute("SELECT id, data FROM sessions WHERE chat_id=? AND date>=? ORDER BY date DESC", (chat_id, since))
+        """since(운행일 YYYY-MM-DD) 이후 출근 세션, 최근 날짜부터. 일회용 안내는 출근 기록이 아니라 뺀다."""
+        rows = self.db.execute(
+            "SELECT id, data FROM sessions WHERE chat_id=? AND date>=? AND kind='commute' ORDER BY date DESC", (chat_id, since),
+        )
         return [self._to_session(r) for r in rows]
 
     def outbox_for(self, sid: int) -> list[dict]:
