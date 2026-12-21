@@ -84,6 +84,25 @@ def _brief(path: list[Station]) -> list[dict]:
     return [{"cd": s.cd, "name": s.name} for s in path]
 
 
+def xfer_option(
+    line1: str, m1: LineMap, board_cd: str, next_cd: str, p1: list[Station], line2: str, m2: LineMap, t2: Station, dest_cd: str,
+) -> dict | None:
+    """p1(board→next 방향으로 환승역 t1까지)을 간 뒤 t2(같은 이름의 line2 역)에서 갈아타 dest까지 가는 환승 후보.
+    2구간 길이 없으면 None. 등록 흐름(_transfer_options)과 일회용 안내(trip.py)가 함께 쓴다."""
+    nxt2 = m2.direction_to(t2.cd, dest_cd)
+    p2 = m2.path(t2.cd, nxt2.cd, dest_cd) if nxt2 else None
+    if p2 is None:
+        return None
+    t1 = p1[-1]
+    ahead = m1.ahead_names(board_cd, next_cd, t1.cd)
+    return {
+        "line": line2, "t_cd": t1.cd, "t_name": t1.name, "stations1": _brief(p1), "stations2": _brief(p2),
+        "n1": len(p1) - 1, "n2": len(p2) - 1,
+        "xfer_s": transfer_seconds(line1, t1.name, line2),
+        "fast": fast_transfer(line1, t1.name, ahead, line2, p2[1].name),
+    }
+
+
 class Onboarding:
     def __init__(self, directory: Directory):
         self.dir = directory
@@ -299,17 +318,9 @@ class Onboarding:
                 if p1 is None or _too_far(p1, m1):
                     behind = True
                     continue
-                nxt2 = m2.direction_to(t2.cd, dest.cd)
-                p2 = m2.path(t2.cd, nxt2.cd, dest.cd) if nxt2 else None
-                if p2 is None:
-                    continue
-                ahead = m1.ahead_names(d["board_cd"], d["next_cd"], t1.cd)
-                options.append({
-                    "line": dest.line, "t_cd": t1.cd, "t_name": t1.name, "stations1": _brief(p1), "stations2": _brief(p2),
-                    "n1": len(p1) - 1, "n2": len(p2) - 1,
-                    "xfer_s": transfer_seconds(d["line"], t1.name, dest.line),
-                    "fast": fast_transfer(d["line"], t1.name, ahead, dest.line, p2[1].name),
-                })
+                o = xfer_option(d["line"], m1, d["board_cd"], d["next_cd"], p1, dest.line, m2, t2, dest.cd)
+                if o is not None:
+                    options.append(o)
         if not options and failed is not None and not behind:
             raise failed
         if not options:
