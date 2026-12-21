@@ -348,3 +348,48 @@ async def test_status_context_tells_gpt_about_trip():
     await eng.on_text(USER, "신도림에서 신림 안내")
     text = await eng.status_context(USER)
     assert "일회용 경로 안내 중 · 신도림 → 신림" in text and "탈 열차: 08:04" in text
+
+
+# ---------------------------------------------------------------- 최종 리뷰에서 나온 것
+
+
+async def test_unpinged_commute_is_not_skipped_and_pings_later():
+    """오늘만 출발 시각을 바꾸면 알림 없이 PINGED가 된다. 알림을 받지 않은 출근은 쉼으로 바꾸지 않는다."""
+    eng, store, msgr, clock, _ = make_env(kst(2026, 12, 9, 7, 0))
+    assert (await eng.change(USER, "depart_time", time="09:30")).ok
+    await eng.on_text(USER, "신도림에서 신림 안내")
+    assert store.live_trip(USER, "2026-12-09") is not None
+    assert store.get_session(USER, "2026-12-09").state is State.PINGED
+    await eng.on_callback(USER, cb_for(msgr, "cancel"))
+    await run_until(eng, clock, kst(2026, 12, 9, 9, 15, 30))
+    assert sum("곧 출근 시간" in t for t in msgr.texts(USER)) == 1
+
+
+async def test_commute_undo_refused_while_trip_live():
+    eng, store, msgr, *_ = make_env(kst(2026, 12, 9, 7, 50))
+    await eng.on_text(USER, "나가요")
+    await eng.on_callback(USER, cb_for(msgr, "cancel"))  # 출근 CANCELLED, 확인 메시지에 [되돌리기]
+    undo = cb_for(msgr, "undo")
+    await eng.on_text(USER, "신도림에서 신림 안내")
+    assert await eng.on_callback(USER, undo) == M.TRIP_BUSY
+    assert store.get_session(USER, "2026-12-09").state is State.CANCELLED
+    assert store.live_trip(USER, "2026-12-09") is not None
+
+
+async def test_old_trip_board_refused_while_commute_live():
+    eng, store, msgr, *_ = make_env(kst(2026, 12, 9, 7, 50))
+    t = await begin(eng, store)
+    store.save_session(dc_replace(store.get_session_by_id(t.id), state=State.EXPIRED))
+    await eng.on_text(USER, "나가요")  # 출근 DEPARTING
+    assert await eng.on_callback(USER, M.cb(t.id, t.version, "board")) == M.TRIP_BUSY
+    assert store.get_session_by_id(t.id).state is State.EXPIRED
+
+
+async def test_trip_waits_past_40_min_for_its_train():
+    """배차가 드문 노선은 자동 2번째 열차가 40분 뒤일 수 있다. 정한 열차가 지나기 전에는 안내를 끝내지 않는다."""
+    eng, store, msgr, clock, _ = make_env()
+    t = await begin(eng, store)
+    assert (await eng.change(USER, "target", train="08:44")).ok  # 07:50에서 54분 뒤
+    await run_until(eng, clock, kst(2026, 12, 12, 8, 46))
+    s = store.get_session_by_id(t.id)
+    assert s.state is State.RIDING and s.train_key.startswith("2111@")

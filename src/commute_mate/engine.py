@@ -588,12 +588,15 @@ class Engine:
         """출발 목록(12/15). 봇은 [나가요]를 어디서 눌렀는지 몰라 걷는 시간으로 열차를 버리지 않는다.
         사용자가 고른 열차, 안 고르면 자동 열차(처음 한 번 정함)를 실제로 떠날 때까지 유지한다."""
         lh = s.left_home_at or now
-        if now - lh > DEPART_GIVEUP_S:
+        held = ctx.by_key.get(s.target_key) if s.target_key else None
+        # 일회용 목록은 1시간을 덮어 정한 열차가 40분 뒤일 수 있다(배차가 드문 노선의 자동 2번째 열차). 그 열차가 지나기 전에는
+        # 끝내지 않는다. 지나면 _departed가 출발로 보아 탑승 처리한다(최종 리뷰)
+        waiting = s.kind == "trip" and held is not None and now <= held.board_dep + STALE_GIVEUP_S
+        if now - lh > DEPART_GIVEUP_S and not waiting:
             s2, _ = apply(s, Ev.EXPIRE, now)
             self.store.save_session(s2)
             await self._send(s2, "giveup", 1, "출발 안내를 마칠게요. 열차를 타셨으면 [탔어요]를 눌러 주세요.", M.countdown_buttons(s2.id, s2.version, trip=s2.kind == "trip"))
             return
-        held = ctx.by_key.get(s.target_key) if s.target_key else None
         # 1) 목표 열차가 떠났으면 탄 걸로 본다. 사용자가 고른 열차면 "어느 열차?"를 묻지 않는다
         if held and self._departed(ctx, held, now):
             s2 = await self._board(s, ctx, held, now, "auto")
@@ -876,6 +879,11 @@ class Engine:
         return None
 
     # ------------------------------------------------------------------ 일회용 경로 안내 (12/21)
+    def _other_live(self, chat: int, sd: date, s: Session) -> bool:
+        """s 말고 진행 중인 안내(출근 또는 일회용)가 있는지."""
+        c, t = self.store.get_session(chat, str(sd)), self.store.live_trip(chat, str(sd))
+        return any(x is not None and x.id != s.id and x.state in LIVE for x in (c, t))
+
     def _busy(self, chat: int, sd: date) -> bool:
         """진행 중인 안내가 있는지: 출근이 출발·탑승·하차·환승 중이거나 일회용이 진행 중."""
         c = self.store.get_session(chat, str(sd))
@@ -917,7 +925,9 @@ class Engine:
         if self._busy(chat, sd):
             return ChangeResult(False, M.TRIP_BUSY)
         c = self.store.get_session(chat, str(sd))
-        if c is not None and c.state is State.PINGED:  # 출근 알림만 받은 날: 쉰 날로 둬서 다시 묻지 않게
+        # 출근 알림을 받은 날만 쉰 날로 둬서 다시 묻지 않게. 오늘만 출발 시각을 바꾼 PINGED(알림 전)는 그대로 두고
+        # 일회용이 끝난 뒤 minute_check가 알림을 보낸다(최종 리뷰)
+        if c is not None and c.state is State.PINGED and self.store.status(c.id, c.version, "ping", 1) in ("sent", "unknown"):
             c2, _ = apply(c, Ev.SKIP, now)
             self.store.save_session(c2)
             self.store.log_event(c.id, "change", {"action": "skip", "by": "trip"})
@@ -1534,8 +1544,8 @@ class Engine:
                 return M.STALE
             if (action.startswith(("pk-", "tg-")) or action in VERSIONED_ACTIONS) and ver != s.version:  # 환승·정정 전 버튼은 지난 버튼
                 return M.STALE
-            if s.kind == "commute" and action in ("go", "board") and self.store.live_trip(chat, str(sd)) is not None:
-                return M.TRIP_BUSY  # 옛 출근 버튼이 일회용 안내와 함께 출근을 시작하지 않게
+            if (action in ("go", "board", "undo") or action.startswith("pk-")) and self._other_live(chat, sd, s):
+                return M.TRIP_BUSY  # 옛 버튼이 다른 안내와 함께 세션을 되살리지 않게(출근·일회용 중 하나만 진행)
             return await self._action(s, action, sd, now)
 
     async def _action(self, s: Session, action: str, sd: date, now: int) -> str | None:
