@@ -295,3 +295,56 @@ async def test_unknown_station_is_answered():
     eng, store, msgr, *_ = make_env()
     await eng.on_text(USER, "없는역에서 신림 안내")
     assert "찾지 못했어요" in msgr.texts(USER)[-1] and store.live_trip(USER, SAT) is None
+
+
+# ---------------------------------------------------------------- 지금 세션 고르기·출근 알림 미루기
+
+
+async def test_ping_waits_while_trip_is_live():
+    eng, store, msgr, clock, _ = make_env(kst(2026, 12, 9, 7, 50))
+    await eng.on_text(USER, "신도림에서 신림 안내")
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 58))
+    assert not any("곧 출근 시간" in t for t in msgr.texts(USER))
+    await eng.on_callback(USER, cb_for(msgr, "cancel"))
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 59, 30))
+    assert sum("곧 출근 시간" in t for t in msgr.texts(USER)) == 1
+
+
+async def test_words_and_change_go_to_live_trip():
+    eng, store, msgr, clock, _ = make_env()
+    await eng.on_text(USER, "신도림에서 신림 안내")
+    r = await eng.change(USER, "target", train="08:08")
+    t = store.live_trip(USER, SAT)
+    assert r.ok and t.target_key.startswith("2102@") and t.target_judgment == "user"
+    clock.advance(13 * 60)  # 08:03
+    await eng.on_text(USER, "탔어요")
+    assert store.get_session_by_id(t.id).state is State.RIDING and store.get_session(USER, SAT) is None
+    await eng.on_text(USER, "나가요")
+    assert msgr.texts(USER)[-1] == M.TRIP_BUSY and store.get_session(USER, SAT) is None
+
+
+async def test_old_ping_go_refused_while_trip_live():
+    eng, store, msgr, clock, _ = make_env(kst(2026, 12, 9, 7, 50))
+    await run_until(eng, clock, kst(2026, 12, 9, 7, 56))
+    go = cb_for(msgr, "go")
+    await eng.on_text(USER, "신도림에서 신림 안내")  # 출근은 SKIPPED
+    assert await eng.on_callback(USER, go) == M.TRIP_BUSY
+    assert store.get_session(USER, "2026-12-09").state is State.SKIPPED
+
+
+async def test_setting_change_during_trip_keeps_trip():
+    eng, store, msgr, clock, _ = make_env()
+    await eng.on_text(USER, "신도림에서 신림 안내")
+    before = store.live_trip(USER, SAT)
+    assert (await eng.change(USER, "walk_time", value="12")).ok
+    after = store.live_trip(USER, SAT)
+    assert after.target_key == before.target_key and after.route["walk_s"] == 0 and store.get_route(USER)["walk_s"] == 720
+    await run_until(eng, clock, kst(2026, 12, 12, 8, 6))
+    assert store.get_session_by_id(before.id).state is State.RIDING
+
+
+async def test_status_context_tells_gpt_about_trip():
+    eng, store, *_ = make_env()
+    await eng.on_text(USER, "신도림에서 신림 안내")
+    text = await eng.status_context(USER)
+    assert "일회용 경로 안내 중 · 신도림 → 신림" in text and "탈 열차: 08:04" in text

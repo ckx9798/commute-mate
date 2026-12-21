@@ -193,6 +193,10 @@ class Engine:
     def _lock(self, chat: int) -> asyncio.Lock:
         return self._locks.setdefault(chat, asyncio.Lock())
 
+    def _current(self, chat: int, sd: date) -> Session | None:
+        """지금 다룰 세션: 진행 중인 일회용 안내가 있으면 그것, 없으면 그날 출근 세션."""
+        return self.store.live_trip(chat, str(sd)) or self.store.get_session(chat, str(sd))
+
     @staticmethod
     def _depart_s(route: dict) -> int:
         h, m = route["depart_time"].split(":")
@@ -419,6 +423,8 @@ class Engine:
         sd, now = self._now()
         for chat, route in self.store.all_routes().items():
             if not self._ok(chat) or not self._commute_day(route, sd):
+                continue
+            if self.store.live_trip(chat, str(sd)) is not None:  # 일회용 안내 중: 알림 창 안에 끝나면 그때 보낸다
                 continue
             s = self.store.get_session(chat, str(sd))
             dep = s.depart_at if s and s.depart_at is not None else self._depart_s(route)  # 오늘만 바꾼 출발 시각이 우선
@@ -964,8 +970,8 @@ class Engine:
 
     async def train_choices(self, chat: int) -> list[TrainChoice]:
         sd, now = self._now()
-        s = self.store.get_session(chat, str(sd))
-        ctx = await self._ctx(chat, sd, self._session_leg(s) if s else 0)
+        s = self._current(chat, sd)
+        ctx = await self._ctx(chat, sd, self._session_leg(s) if s else 0, s=s)
         return self._choices(ctx, now) if ctx else []
 
     def _resolve(self, ctx: Ctx, s: Session, train: str | None, now: int) -> Candidate | None:
@@ -1014,13 +1020,16 @@ class Engine:
         if not self._ok(chat) or self.store.get_route(chat) is None:
             return ChangeResult(False, M.NO_ROUTE)
         sd, now = self._now()
-        s = sess if sess is not None else self.store.get_session(chat, str(sd))
+        commute = self.store.get_session(chat, str(sd))
+        s = sess if sess is not None else self._current(chat, sd)
         if action == "go":
-            return await self._change_go(chat, s, sd, now, time)
+            if self.store.live_trip(chat, str(sd)) is not None:
+                return ChangeResult(False, M.TRIP_BUSY)
+            return await self._change_go(chat, commute, sd, now, time)
         if action == "depart_time":
-            return await self._change_depart(chat, s, sd, now, time)
+            return await self._change_depart(chat, commute, sd, now, time)
         if action == "usual_depart":
-            return await self._change_usual(chat, s, sd, now, time)
+            return await self._change_usual(chat, commute, sd, now, time)
         if action == "brief":
             off = {"on": False, "off": True}.get((value or "").strip().lower())
             if off is None:
@@ -1028,8 +1037,8 @@ class Engine:
             return ChangeResult(True, await self._set_brief(chat, off))
         if action in SETTING_ACTIONS:
             return await self._change_setting(chat, action, (value or "").strip())
-        if action == "skip":
-            s = s or self.store.get_or_create_session(chat, str(sd))
+        if action == "skip":  # 출근 알림의 [오늘 쉼]: 늘 출근 세션
+            s = commute or self.store.get_or_create_session(chat, str(sd))
             s2, ok = apply(s, Ev.SKIP, now)
             return await self._commit(s, s2, sd, now, action, M.SKIPPED) if ok else ChangeResult(False, M.cant_change(s.state.value))
         if s is None:
@@ -1208,7 +1217,7 @@ class Engine:
             await self._leave_ask(chat, sd)
             return
         if t.startswith("/start"):
-            s = self.store.get_session(chat, str(sd))
+            s = self._current(chat, sd)
             if s and s.state in (State.RIDING, State.ALIGHTING, State.TRANSFERRING):
                 await self.msgr.send(chat, "타고 계신 동안은 경로를 다시 등록할 수 없어요.")
                 return
@@ -1239,7 +1248,9 @@ class Engine:
             if sent_at is not None:
                 now = service_seconds(sent_at, sd)
             async with self._lock(chat):
-                s = self.store.get_or_create_session(chat, str(sd)) if self.store.get_route(chat) else None
+                s = self.store.live_trip(chat, str(sd)) or (
+                    self.store.get_or_create_session(chat, str(sd)) if self.store.get_route(chat) else None
+                )
                 if s is None:
                     await self.msgr.send(chat, M.NO_ROUTE)
                     return
@@ -1349,7 +1360,7 @@ class Engine:
         if chat in self.cfg.allowed:
             await self.msgr.send(chat, M.LEAVE_CONFIG)
             return False
-        s = self.store.get_session(chat, str(sd))
+        s = self._current(chat, sd)
         if s and s.state in (State.RIDING, State.ALIGHTING, State.TRANSFERRING):
             await self.msgr.send(chat, M.LEAVE_RIDING)
             return False
@@ -1378,7 +1389,7 @@ class Engine:
             await self.msgr.send(chat, M.LEAVE_CONFIG)
             return
         async with self._lock(chat):
-            s = self.store.get_session(chat, str(sd))
+            s = self._current(chat, sd)
             if s and s.state in (State.RIDING, State.ALIGHTING, State.TRANSFERRING):
                 await self.msgr.send(chat, M.LEAVE_RIDING)
                 return
@@ -1484,6 +1495,9 @@ class Engine:
         if sent_at is not None and service_date(sent_at) == sd:
             now = min(now, service_seconds(sent_at, sd))  # 봇이 꺼져 있던 동안 보낸 "나가요"는 보낸 시각 기준
         async with self._lock(chat):
+            if self.store.live_trip(chat, str(sd)) is not None:  # 일회용 안내 중에는 출근을 같이 시작하지 않는다
+                await self._say(chat, M.TRIP_BUSY)
+                return
             s = self.store.get_or_create_session(chat, str(sd))
             s2, changed = apply(s, Ev.GO, now)
             if changed:
@@ -1520,6 +1534,8 @@ class Engine:
                 return M.STALE
             if (action.startswith(("pk-", "tg-")) or action in VERSIONED_ACTIONS) and ver != s.version:  # 환승·정정 전 버튼은 지난 버튼
                 return M.STALE
+            if s.kind == "commute" and action in ("go", "board") and self.store.live_trip(chat, str(sd)) is not None:
+                return M.TRIP_BUSY  # 옛 출근 버튼이 일회용 안내와 함께 출근을 시작하지 않게
             return await self._action(s, action, sd, now)
 
     async def _action(self, s: Session, action: str, sd: date, now: int) -> str | None:
@@ -1588,11 +1604,14 @@ class Engine:
         route = self.store.get_route(chat)
         if route is None:
             return M.context_no_route(now)
-        s = self.store.get_session(chat, str(sd))
+        s = self._current(chat, sd)
         if s is None or s.state not in LIVE:
             return M.context_note(now, self._idle_line(route, s, sd))
-        ctx = await self._ctx(chat, sd, self._session_leg(s))
+        ctx = await self._ctx(chat, sd, self._session_leg(s), s=s)
         state_ko = M.STATE_KO.get(s.state.value, s.state.value)
+        if s.kind == "trip":
+            origin, dest, _ = self._trip_names(s.route or {})
+            state_ko = M.trip_state(origin, dest, state_ko)
         if ctx is None:
             return M.status_context(now, state_ko, None, None, "", None, [])
         target = ctx.by_key.get(s.target_key or "") if s.state not in RIDE else None
@@ -1665,7 +1684,8 @@ class Engine:
         if self.brief is not None:
             lines.append(self.brief.status_line(self.clock.now().date()))
         for s in self.store.sessions_on(str(sd)):
-            lines.append(f"chat {s.chat_id}: {s.state.value} v{s.version} 목표 {s.target_key} 열차 {s.train_key}")
+            kind = " 일회용" if s.kind == "trip" else ""
+            lines.append(f"chat {s.chat_id}{kind}: {s.state.value} v{s.version} 목표 {s.target_key} 열차 {s.train_key}")
         for chat, route in self.store.all_routes().items():
             lines.append(f"chat {chat}: 출근 {route['depart_time']} (핑 {route['depart_time']} - 15분), 요일 {route['weekdays']}")
         return "\n".join(lines)
