@@ -831,13 +831,7 @@ class Engine:
                 if sl.id not in done:
                     self.store.expire(s.id, s.version, sl.kind, sl.seq)
             if xfer_line:
-                s2, _ = apply(s, Ev.TRANSFER, min(now, c.alight_arr + d))
-                self.store.save_session(s2)
-                self.store.log_event(s2.id, "transfer", {"from": c.key})
-                ctx2 = await self._ctx(s2.chat_id, ctx.sdate, 1, s=s2)
-                if ctx2 is not None:
-                    await self._maybe_poll(s2, ctx2, now)
-                    await self._tick_transferring(s2, ctx2, now)
+                await self._start_transfer(s, ctx, c, min(now, c.alight_arr + d), now)
                 return
             s2, _ = apply(s, Ev.ARRIVE, now)
             self.store.save_session(s2)
@@ -854,9 +848,25 @@ class Engine:
         else:
             text = M.alight2(alight, transfer=xfer_line)
         await self._send(s, send.kind, send.seq, text, None, resend_unknown=True)
-        if send.kind == "alight2" and s.state is State.RIDING:
+        if send.kind != "alight2":
+            return
+        if xfer_line and self.store.status(s.id, s.version, "alight2", 1) in ("sent", "unknown"):
+            # 12/22: 환승 목록은 '갈아탈 준비' 알림과 함께 바로 보낸다. 환승역에 닿은 뒤에 보내면 2분쯤 늦다.
+            # 환승역 도착은 지금 본 예상 시각(시간표 + 지연)으로 둔다. 보내지 못했으면 예전처럼 도착 때 넘어간다
+            await self._start_transfer(s, ctx, c, c.alight_arr + d, now)
+        elif s.state is State.RIDING:
             s2, _ = apply(s, Ev.ALIGHT_PHASE, now)
             self.store.save_session(s2)
+
+    async def _start_transfer(self, s: Session, ctx: Ctx, c: Candidate, xfer_at: int, now: int) -> None:
+        """1구간 열차(c)에서 환승 단계로. xfer_at = 환승역에 내리는(내릴) 시각. 바로 환승 목록을 보낸다."""
+        s2, _ = apply(s, Ev.TRANSFER, xfer_at)
+        self.store.save_session(s2)
+        self.store.log_event(s2.id, "transfer", {"from": c.key})
+        ctx2 = await self._ctx(s2.chat_id, ctx.sdate, 1, s=s2)
+        if ctx2 is not None:
+            await self._maybe_poll(s2, ctx2, now)
+            await self._tick_transferring(s2, ctx2, now)
 
     async def _tap_board(self, s: Session, sd: date, now: int) -> str | None:
         if s.state in (State.RIDING, State.ALIGHTING):

@@ -439,7 +439,7 @@ async def test_transfer_morning_without_realtime(xenv):
     await run_until(eng, clock, kst(2026, 12, 9, 8, 24, 15))
     assert any("신림선으로 갈아탈 준비" in t for t in msgr.texts(USER))
     assert M.END not in msgr.texts(USER)
-    assert session(store).leg == 0
+    assert session(store).leg == 1  # 12/22: '갈아탈 준비' 알림과 함께 환승 단계로 넘어간다(환승 목록을 같이 보냄)
     await run_until(eng, clock, kst(2026, 12, 9, 8, 25))
     s = session(store)
     assert s.state is State.TRANSFERRING and s.leg == 1 and s.xfer_at == H(8, 24)
@@ -462,6 +462,28 @@ async def test_transfer_morning_without_realtime(xenv):
     assert any("서울대벤처타운이에요. 내릴 준비" in t for t in texts)
     assert texts.count(M.END) == 1 and texts[-1] == M.END
     assert session(store).state is State.DONE
+
+
+async def test_transfer_list_goes_out_with_get_ready_alert(xenv):
+    """12/22: 환승 목록은 '다음 역이 …이에요. …으로 갈아탈 준비하세요'와 같은 때 바로 보낸다.
+    환승역에 닿은 뒤(실시간으로 도착이 보이거나 예상 도착 + 60초)에 보내면 2분쯤 늦다(09:32 준비 알림, 09:34 목록)."""
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 9))  # 자동 08:16 → 신림 08:24 도착
+    await eng.on_text(USER, "나가요")
+    while not any("신림선으로 갈아탈 준비" in t for t in msgr.texts(USER)):
+        assert clock.now() < kst(2026, 12, 9, 8, 24)
+        clock.advance(15)
+        await eng.tick()
+    assert clock.now() < kst(2026, 12, 9, 8, 24)  # 환승역(신림) 도착 전
+    texts = msgr.texts(USER)
+    i = next(k for k, t in enumerate(texts) if "신림선으로 갈아탈 준비" in t)
+    assert texts[i + 1:] and texts[i + 1].startswith("🔁 신림에서 신림선 갈아타기")  # 바로 다음 메시지
+    s = session(store)
+    assert s.state is State.TRANSFERRING and s.leg == 1 and s.xfer_at == H(8, 24)  # 환승역 도착은 예상 시각
+    assert guides(msgr)[0].text.split("\n")[2:5] == ["🏃 08:25  뛰면", "🚶 08:30  걸어서 · 자동", "🚶 08:35  걸어서"]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 26))
+    assert len(guides(msgr)) == 1  # 도착해도 목록을 다시 보내지 않는다
 
 
 async def test_tap_during_transfer_boards_second_line_train(xenv):
@@ -550,15 +572,19 @@ async def test_transfer_list_appends_auto_train_beyond_three(xenv):
 
 
 async def test_transfer_list_skips_train_already_due_to_leave(xenv):
-    # 리뷰: 실시간이 없으면 환승은 하차 ETA 뒤에 잡힌다(08:20:45). 시간표상 08:20:30에 떠난 4000이 첫 줄 🏃로 보이면 안 된다
+    # 리뷰: 시간표상 08:20:30에 떠난 4000이 떠난 뒤에도 첫 줄 🏃로 남으면 안 된다.
+    # 12/22부터 목록은 '갈아탈 준비'(08:18) 때 나가므로 그때는 아직 안 떠난 4000이 🏃로 보이고, 떠나면 고쳐 쓰기로 빠진다
     eng, store, msgr, clock, pos = xenv
     pos.fail = True
     clock.set(kst(2026, 12, 9, 8, 5))  # 자동 08:12 → 신림 08:20 도착
     await eng.on_text(USER, "나가요")
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 21))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 19))
     g = guides(msgr)
     assert len(g) == 1 and session(store).xfer_at == H(8, 20)
-    assert g[0].text.split("\n")[2] == "🚶 08:25  걸어서 · 자동"
+    assert g[0].text.split("\n")[2:4] == ["🏃 08:20  뛰면", "🚶 08:25  걸어서 · 자동"]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 22))
+    assert len(guides(msgr)) == 1
+    assert g[0].edits[-1].split("\n")[2] == "🚶 08:25  걸어서 · 자동"
     assert [t for t, _ in g[0].buttons[0]] == ["08:25", "08:30", "08:35"]
 
 
@@ -670,8 +696,9 @@ async def test_stale_ack_from_first_leg_does_not_mute_second_leg(xenv):
     pos.fail = True
     clock.set(kst(2026, 12, 9, 8, 9))  # 08:12는 📍, 08:16이 🏃 → 자동 08:16
     await eng.on_text(USER, "나가요")
-    await run_until(eng, clock, kst(2026, 12, 9, 8, 22))
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 20))  # 12/22: 08:22 '갈아탈 준비' 때 2구간으로 넘어가므로 그 전에 잡는다
     s1 = session(store)
+    assert s1.leg == 0
     old_ack = M.cb(s1.id, s1.version, "ack")  # 예전 버전 하차 알림의 [확인](반복 알림을 없애기 전 메시지)
     await run_until(eng, clock, kst(2026, 12, 9, 8, 31, 45))
     assert session(store).leg == 1 and session(store).state is State.RIDING
