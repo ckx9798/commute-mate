@@ -21,7 +21,7 @@ from typing import Awaitable, Callable
 from commute_mate.brief.compose import OFF_BUTTON, compose_brief
 from commute_mate.brief.news import News, NewsSource, NewsUnavailable, Titles, fallback, summarize
 from commute_mate.brief.weather import Forecast, WeatherSource, WeatherUnavailable
-from commute_mate.messenger.base import SendFailed, SendUnknown
+from commute_mate.messenger.base import SendBlocked, SendFailed, SendUnknown
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ class MorningBrief:
         news: NewsSource,
         complete: Callable[[list[dict]], Awaitable[str]] | None = None,
         dev: Callable[[str, str], Awaitable[None]] | None = None,
+        blocked: Callable[[int], bool] | None = None,
     ):
         self.store = store
         self.msgr = msgr
@@ -63,6 +64,7 @@ class MorningBrief:
         self.news = news
         self.complete = complete  # Hermes 플러그인이 ctx.llm으로 붙인다. 없으면 헤드라인 그대로
         self.dev = dev
+        self.blocked = blocked  # 엔진의 note_blocked: 봇을 차단한 가입자면 탈퇴 처리를 맡고 True
         self._task: asyncio.Task | None = None
         self._day: date | None = None
         self._attempt_at: int | None = None  # 오늘 마지막 준비 시작 시각(초)
@@ -202,6 +204,8 @@ class MorningBrief:
                 continue
             except Exception as e:  # SendFailed와 예상 밖 예외: 기록을 지우고 다음 분에 다시. 다른 사람은 계속 보낸다
                 self.store.daily_drop(x.chat, d, KIND)
+                if isinstance(e, SendBlocked) and self.blocked is not None and self.blocked(x.chat):
+                    continue  # 차단한 가입자: 엔진이 다음 분에 탈퇴 처리한다(그때 받을 사람에서 빠진다)
                 if not isinstance(e, SendFailed):
                     log.exception("아침 브리핑 전송 예외", extra={"chat": x.chat})
                 await self._dev("sendfail:brief", f"아침 브리핑 전송 실패: {type(e).__name__}: {e}")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from commute_mate.messenger.base import Buttons, SendFailed, SendUnknown
+from commute_mate.messenger.base import Buttons, SendBlocked, SendFailed, SendUnknown
 
 
 @dataclass
@@ -22,9 +22,12 @@ class FakeMessenger:
     def __init__(self) -> None:
         self.sent: list[Sent] = []
         self.fail_next: list[type[Exception]] = []
+        self.blocked: set[int] = set()  # 봇을 차단한 chat: 보내기와 고쳐 쓰기가 늘 SendBlocked
         self._id = 100
 
     async def send(self, chat_id: int, text: str, buttons: Buttons | None = None, silent: bool = False) -> int | None:
+        if chat_id in self.blocked:
+            raise SendBlocked("Forbidden: bot was blocked by the user")
         if self.fail_next:
             exc = self.fail_next.pop(0)
             if exc is SendUnknown:
@@ -45,6 +48,8 @@ class FakeMessenger:
         return mid
 
     async def edit(self, chat_id: int, message_id: int, text: str, buttons: Buttons | None = None) -> None:
+        if chat_id in self.blocked:
+            raise SendBlocked("Forbidden: bot was blocked by the user")
         for s in self.sent:
             if s.message_id == message_id:
                 s.edits.append(text)

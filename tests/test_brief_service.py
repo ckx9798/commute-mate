@@ -290,3 +290,28 @@ async def test_unexpected_send_error_drops_claim_and_others_still_get_it():
     assert [s.chat_id for s in e.msgr.sent] == [2] and e.store.daily_status(1, DAY, "brief") is None
     await e.at(7, 1, (T, t2))
     assert sorted(s.chat_id for s in e.msgr.sent) == [1, 2]
+
+
+async def test_blocked_member_is_handed_to_engine_without_dev_alert():
+    """차단한 가입자는 엔진(blocked)에 넘겨 탈퇴 처리하게 하고 '전송 실패' 개발 알림은 보내지 않는다(12/22)."""
+    e = Env()
+    seen = []
+    e.brief.blocked = lambda chat: seen.append(chat) or True
+    t2 = BriefTarget(2, "0234", "신도림", 9 * 3600)
+    await e.at(6, 45, (T, t2))
+    e.msgr.blocked.add(1)
+    e.clock.set(kst(2026, 12, 16, 7, 0))
+    await e.brief.minute([T, t2])
+    assert seen == [1] and [s.chat_id for s in e.msgr.sent] == [2]
+    assert not any("전송 실패" in t for t in e.devs)
+
+
+async def test_blocked_non_member_still_alerts():
+    """엔진이 맡지 않는 차단(설정 사용자)은 예전처럼 전송 실패 알림."""
+    e = Env()
+    e.brief.blocked = lambda chat: False
+    await e.at(6, 45)
+    e.msgr.blocked.add(1)
+    e.clock.set(kst(2026, 12, 16, 7, 0))
+    await e.brief.minute([T])
+    assert any("전송 실패" in t for t in e.devs)

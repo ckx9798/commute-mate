@@ -43,5 +43,5 @@ def build_engine(
         EngineConfig(allowed=allowed, dev_chat_id=dev_chat_id, invite_code=invite_code, max_members=max_members),
     )
     # 아침 브리핑(매일 07:00). 뉴스 요약 GPT(complete)는 Hermes 플러그인이 붙인다. 없으면 헤드라인 그대로
-    engine.brief = MorningBrief(store, messenger, engine.clock, directory.coords, OpenMeteo(), RssNews(), dev=engine._dev)
+    engine.brief = MorningBrief(store, messenger, engine.clock, directory.coords, OpenMeteo(), RssNews(), dev=engine._dev, blocked=engine.note_blocked)
     return engine

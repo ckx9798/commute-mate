@@ -36,7 +36,7 @@ from commute_mate.domain.session import RIDE, Ev, Session, State, apply, restore
 from commute_mate.domain.linemap import build_line_map
 from commute_mate.domain.stations import Station
 from commute_mate.domain.timetable import Candidate, TrainStop, candidates, stop_for, week_tag
-from commute_mate.messenger.base import Messenger, SendFailed, SendUnknown
+from commute_mate.messenger.base import Messenger, SendBlocked, SendFailed, SendUnknown
 from commute_mate.onboarding import LOC_STEPS, Directory, Onboarding, Reply
 from commute_mate.seoul.errors import SeoulUnavailable
 from commute_mate.transfer_info import fast_transfer, transfer_seconds
@@ -179,6 +179,7 @@ class Engine:
         self.brief = None  # MorningBrief: 매일 07:00 아침 브리핑(assemble.build_engine이 붙인다). 없으면 보내지 않는다
         self._bg: set[asyncio.Task] = set()
         self._leave_asks: dict[int, datetime] = {}  # chat -> /leave 보낸 시각 (기억만, 재시작하면 다시 묻는다)
+        self._blocked: set[int] = set()  # 봇을 차단한 가입자: 다음 minute_check가 탈퇴 처리한다
 
     # ------------------------------------------------------------------ 공통
     def _now(self) -> tuple[date, int]:
@@ -251,10 +252,34 @@ class Engine:
             return None
         except SendFailed as e:
             self.store.db.execute("DELETE FROM outbox WHERE session_id=? AND version=? AND kind=? AND seq=?", key)
+            if isinstance(e, SendBlocked) and self.note_blocked(s.chat_id):
+                return None  # 다음 분에 탈퇴 처리한다. 매분 다시 보내며 '전송 실패' 알림을 쌓지 않는다(12/22)
             await self._dev(f"sendfail:{kind}", f"전송 실패({kind}): {e}")
             return None
         self.store.mark_sent(*key, message_id=mid)
         return mid
+
+    def note_blocked(self, chat: int) -> bool:
+        """보내기가 차단으로 실패했을 때. 가입자면 다음 minute_check에 탈퇴 처리하도록 적어 두고 True.
+        허용 목록(설정) 사용자는 지우지 않는다(False: 부른 쪽이 예전처럼 전송 실패를 알린다).
+        보내는 곳은 잠금 안일 수 있어 여기서 바로 지우지 않는다."""
+        if chat in self.cfg.allowed or not self.store.is_member(chat):
+            return False
+        self._blocked.add(chat)
+        return True
+
+    async def _drop_blocked(self) -> None:
+        """봇을 차단한 가입자를 탈퇴 처리한다(12/22 사용자 결정). 본인에게는 보낼 수 없어 개발 알림만 한 번."""
+        while self._blocked:
+            chat = self._blocked.pop()
+            if chat in self.cfg.allowed or not self.store.is_member(chat):
+                continue
+            async with self._lock(chat):
+                self.store.delete_user(chat)
+                self._ctxs = {k: v for k, v in self._ctxs.items() if k[0] != chat}
+                if self.member_chat is not None:
+                    self.member_chat.forget(chat)
+            await self._dev(f"blocked:{chat}", f"탈퇴(봇 차단): chat_id={chat} ({self.store.member_count()}/{self.cfg.max_members})", every_s=0)
 
     async def recover(self) -> None:
         n = self.store.recover_orphans()
@@ -420,6 +445,7 @@ class Engine:
 
     # ------------------------------------------------------------------ 주기 작업
     async def minute_check(self) -> None:
+        await self._drop_blocked()
         sd, now = self._now()
         for chat, route in self.store.all_routes().items():
             if not self._ok(chat) or not self._commute_day(route, sd):

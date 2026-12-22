@@ -2,7 +2,8 @@
 
 - TimedOut: 요청은 나갔을 수 있음 → SendUnknown (재전송하면 중복 가능)
 - RetryAfter: 기다렸다 1회 재시도
-- 그 밖의 NetworkError, Forbidden(차단), BadRequest → SendFailed
+- Forbidden(봇 차단, 탈퇴한 계정) → SendBlocked(SendFailed의 한 종류). 다시 보내도 가지 않는다
+- 그 밖의 NetworkError, BadRequest → SendFailed
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import asyncio
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TimedOut
 
-from commute_mate.messenger.base import Buttons, SendFailed, SendUnknown
+from commute_mate.messenger.base import Buttons, SendBlocked, SendFailed, SendUnknown
 
 
 def _markup(buttons: Buttons | None) -> InlineKeyboardMarkup | None:
@@ -52,7 +53,9 @@ class TelegramMessenger:
                     raise SendFailed(f"retry_after {e.retry_after}") from None
                 wait = e.retry_after.total_seconds() if hasattr(e.retry_after, "total_seconds") else float(e.retry_after)
                 await asyncio.sleep(min(wait, 10))
-            except (Forbidden, BadRequest, NetworkError) as e:
+            except Forbidden as e:
+                raise SendBlocked(f"Forbidden: {e}") from None
+            except (BadRequest, NetworkError) as e:
                 raise SendFailed(f"{type(e).__name__}: {e}") from None
         return None
 
@@ -65,5 +68,7 @@ class TelegramMessenger:
             raise SendFailed(str(e)) from None
         except TimedOut as e:
             raise SendUnknown(str(e)) from None
-        except (Forbidden, NetworkError, RetryAfter) as e:
+        except Forbidden as e:
+            raise SendBlocked(f"Forbidden: {e}") from None
+        except (NetworkError, RetryAfter) as e:
             raise SendFailed(f"{type(e).__name__}: {e}") from None

@@ -2,7 +2,7 @@ import pytest
 from telegram import ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TimedOut
 
-from commute_mate.messenger.base import SendFailed, SendUnknown
+from commute_mate.messenger.base import SendBlocked, SendFailed, SendUnknown
 from commute_mate.messenger.telegram import TelegramMessenger
 
 
@@ -41,6 +41,18 @@ async def test_network_and_forbidden_are_failed():
     for err in (NetworkError("down"), Forbidden("blocked"), BadRequest("bad")):
         with pytest.raises(SendFailed):
             await TelegramMessenger(FakeBot([err])).send(1, "hi")
+
+
+async def test_forbidden_is_blocked_and_others_are_not():
+    """텔레그램 Forbidden(봇 차단·탈퇴한 계정)은 SendBlocked로 따로 알린다(12/22: 차단한 가입자에게 매분 다시 보내며 개발 알림이 4번 옴)."""
+    with pytest.raises(SendBlocked, match="Forbidden"):
+        await TelegramMessenger(FakeBot([Forbidden("bot was blocked by the user")])).send(1, "hi")
+    with pytest.raises(SendBlocked):
+        await TelegramMessenger(FakeBot([Forbidden("bot was blocked by the user")])).edit(1, 2, "x")
+    for err in (NetworkError("down"), BadRequest("bad")):
+        with pytest.raises(SendFailed) as ei:
+            await TelegramMessenger(FakeBot([err])).send(1, "hi")
+        assert not isinstance(ei.value, SendBlocked)
 
 
 async def test_retry_after_waits_then_retries_once():

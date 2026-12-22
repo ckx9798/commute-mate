@@ -75,6 +75,42 @@ async def test_member_gets_engine_for_all_text_and_daily_ping(menv):
     assert store.get_session(FRIEND, "2026-12-09") is not None
 
 
+async def test_member_who_blocked_bot_is_removed_once(menv):
+    """가입자가 봇을 차단하면 다음 분에 탈퇴 처리하고 개발 알림은 한 번만(12/22: 07:55~08:39 매분 실패, 알림 4~5번)."""
+    eng, store, msgr, clock = menv
+    await eng.on_text(FRIEND, f"/start {CODE}")
+    store.clear_onboarding(FRIEND)
+    store.save_route(FRIEND, ROUTE)
+    msgr.blocked.add(FRIEND)
+    n_dev = len(msgr.texts(DEV))
+    clock.set(kst(2026, 12, 9, 8, 16))
+    await eng.minute_check()  # 출근 알림이 차단으로 실패: 매분 '전송 실패' 알림을 보내지 않는다
+    assert msgr.texts(FRIEND)[-1] != M.LEFT and len(msgr.texts(DEV)) == n_dev
+    clock.advance(60)
+    await eng.minute_check()
+    assert not store.is_member(FRIEND) and store.get_route(FRIEND) is None
+    assert store.get_session(FRIEND, "2026-12-09") is None
+    dev = msgr.texts(DEV)[n_dev:]
+    assert len(dev) == 1 and "차단" in dev[0] and "탈퇴" in dev[0] and str(FRIEND) in dev[0] and "0/2" in dev[0]
+    for _ in range(30):
+        clock.advance(60)
+        await eng.minute_check()
+    assert len(msgr.texts(DEV)) == n_dev + 1
+    assert store.get_route(USER) is not None  # 다른 사람은 그대로
+
+
+async def test_config_user_who_blocked_bot_is_kept(menv):
+    """허용 목록(설정) 사용자는 차단돼도 지우지 않는다. 예전처럼 전송 실패 알림만."""
+    eng, store, msgr, clock = menv
+    msgr.blocked.add(USER)
+    clock.set(kst(2026, 12, 9, 8, 16))
+    await eng.minute_check()
+    clock.advance(60)
+    await eng.minute_check()
+    assert store.get_route(USER) is not None
+    assert any("전송 실패(ping)" in t for t in msgr.texts(DEV))
+
+
 async def test_join_is_refused_when_full(menv):
     eng, store, msgr, clock = menv
     await eng.on_text(FRIEND, f"/start {CODE}")

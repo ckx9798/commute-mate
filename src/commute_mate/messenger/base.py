@@ -15,6 +15,10 @@ class SendFailed(Exception):
     """보내지 못한 것이 확실함(연결 실패, 차단 등)."""
 
 
+class SendBlocked(SendFailed):
+    """받는 사람이 봇을 막았음(차단, 탈퇴한 계정). 다시 보내도 가지 않는다."""
+
+
 class Messenger(Protocol):
     async def send(self, chat_id: int, text: str, buttons: Buttons | None = None, silent: bool = False) -> int | None:
         """silent: 알림 소리 없이 보낸다(아침 브리핑)."""
