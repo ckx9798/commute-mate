@@ -486,6 +486,43 @@ async def test_transfer_list_goes_out_with_get_ready_alert(xenv):
     assert len(guides(msgr)) == 1  # 도착해도 목록을 다시 보내지 않는다
 
 
+async def test_transfer_list_follows_late_first_leg_train_until_transfer_station(xenv):
+    """12/23: 환승 목록을 '갈아탈 준비'와 함께 먼저 보낸 뒤에도 1구간 열차를 환승역에 닿을 때까지 따라간다.
+    늦어지면 환승역 도착 시각을 고치고 🚶/🏃와 자동 열차를 다시 고른다. 닿은 것이 보이면 그 시각으로 정한다."""
+    eng, store, msgr, clock, pos = xenv
+    pos.fail = True
+    clock.set(kst(2026, 12, 9, 8, 9))  # 자동 08:16(2104) → 신림 08:24 도착 예정
+    await eng.on_text(USER, "나가요")
+    while not guides(msgr):
+        assert clock.now() < kst(2026, 12, 9, 8, 24)
+        clock.advance(15)
+        await eng.tick()
+    assert session(store).xfer_at == H(8, 24)
+    assert guides(msgr)[0].text.split("\n")[2:5] == ["🏃 08:25  뛰면", "🚶 08:30  걸어서 · 자동", "🚶 08:35  걸어서"]
+    # 위치 조회가 살아나 보니 2104는 이제야 대림(시간표 08:18)에 닿았다: 4분 늦음 → 신림 08:28 도착, 환승 3분 → 08:31
+    pos.fail = False
+    pos.by_line["신림선"] = []
+    pos.rows = [{"updnLine": "0", "statnId": "1002000233", "statnNm": "대림", "trainNo": "2104", "trainSttus": "1", "recptnDt": "2026-12-09 08:22:00"}]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 23))
+    s = session(store)
+    assert s.state is State.TRANSFERRING and s.xfer_at == H(8, 28)
+    g = guides(msgr)
+    assert len(g) == 2  # 자동 열차가 바뀌면 새 메시지(알림이 울리게)
+    assert g[1].text.split("\n")[2:] == [
+        "🏃 08:30  뛰면", "🚶 08:35  걸어서 · 자동", "🚶 08:40  걸어서", "", "안 고르면 08:35 열차로 안내해요", "서울대벤처타운 08:38 도착 예정",
+    ]
+    # 신림 도착(08:28:20)이 보이면 그 시각으로 정하고 더 따라가지 않는다
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 28))
+    pos.rows = [{"updnLine": "0", "statnId": "1002000230", "statnNm": "신림", "trainNo": "2104", "trainSttus": "1", "recptnDt": "2026-12-09 08:28:20"}]
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 29))
+    s = session(store)
+    assert s.xfer_at == H(8, 28, 20) and s.xfer_train is None
+    # 4002(08:30)는 탈 수 없었다: 4003을 타고 간다
+    await run_until(eng, clock, kst(2026, 12, 9, 8, 38))
+    s = session(store)
+    assert s.leg == 1 and s.train_key.startswith("4003@")
+
+
 async def test_tap_during_transfer_boards_second_line_train(xenv):
     eng, store, msgr, clock, pos = xenv
     pos.fail = True

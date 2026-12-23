@@ -71,6 +71,7 @@ class Session:
     earlier_key: str | None = None
     leg: int = 0  # 0: 첫 구간, 1: 갈아탄 뒤 구간
     xfer_at: int | None = None  # 환승역 도착 시각(운행일 초)
+    xfer_train: str | None = None  # 환승역에 닿기 전 1구간 열차(키). 닿을 때까지 따라가 xfer_at을 고친다(12/23)
     undo: str | None = None  # 직전 정정 전 세션(snapshot JSON). 되돌리기 한 번에 쓴다
     quiet_before: int | None = None  # 이 시각(운행일 초)보다 이른 알림 슬롯은 보내지 않는다(정정·되돌리기 뒤)
     depart_at: int | None = None  # 오늘만 바꾼 출발 시각(운행일 초). 없으면 경로의 depart_time
@@ -110,7 +111,8 @@ def _transition(s: Session, ev: Ev, now: int, train_key: str | None) -> tuple[Se
         return s, False
     if ev is Ev.GO and st in (State.PINGED, State.SKIPPED, State.EXPIRED):
         return replace(
-            s, state=State.DEPARTING, left_home_at=now, target_key=None, target_judgment=None, leg=0, xfer_at=None, unboarded_key=None,
+            s, state=State.DEPARTING, left_home_at=now, target_key=None, target_judgment=None, leg=0, xfer_at=None, xfer_train=None,
+            unboarded_key=None,
         ), True
     if ev is Ev.BOARD:
         if st in (State.PINGED, State.DEPARTING, State.SKIPPED, State.EXPIRED, State.TRANSFERRING):
@@ -136,7 +138,7 @@ def _transition(s: Session, ev: Ev, now: int, train_key: str | None) -> tuple[Se
         return replace(s, state=State.DONE), True
     if ev is Ev.TRANSFER and st in RIDE and s.leg == 0:
         return replace(
-            s, state=State.TRANSFERRING, leg=1, xfer_at=now, version=s.version + 1, train_key=None, target_key=None,
+            s, state=State.TRANSFERRING, leg=1, xfer_at=now, xfer_train=train_key, version=s.version + 1, train_key=None, target_key=None,
             target_judgment=None, board_mode=None, acked=False, countdown_msg_id=None, judge_seq=0, earlier_key=None,
             unboarded_key=None,
         ), True

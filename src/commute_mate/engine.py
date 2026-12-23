@@ -498,6 +498,8 @@ class Engine:
                         await self._tick_session(fresh, sd, now)
 
     async def _tick_session(self, s: Session, sd: date, now: int) -> None:
+        if s.state is State.TRANSFERRING and s.xfer_train is not None:
+            s = await self._follow_xfer(s, sd, now)
         if s.state is State.TRANSFERRING and now - (s.xfer_at or now) > TRANSFER_GIVEUP_S:
             s2, _ = apply(s, Ev.EXPIRE, now)
             self.store.save_session(s2)
@@ -853,20 +855,40 @@ class Engine:
         if xfer_line and self.store.status(s.id, s.version, "alight2", 1) in ("sent", "unknown"):
             # 12/22: 환승 목록은 '갈아탈 준비' 알림과 함께 바로 보낸다. 환승역에 닿은 뒤에 보내면 2분쯤 늦다.
             # 환승역 도착은 지금 본 예상 시각(시간표 + 지연)으로 둔다. 보내지 못했으면 예전처럼 도착 때 넘어간다
-            await self._start_transfer(s, ctx, c, c.alight_arr + d, now)
+            await self._start_transfer(s, ctx, c, c.alight_arr + d, now, follow=True)
         elif s.state is State.RIDING:
             s2, _ = apply(s, Ev.ALIGHT_PHASE, now)
             self.store.save_session(s2)
 
-    async def _start_transfer(self, s: Session, ctx: Ctx, c: Candidate, xfer_at: int, now: int) -> None:
-        """1구간 열차(c)에서 환승 단계로. xfer_at = 환승역에 내리는(내릴) 시각. 바로 환승 목록을 보낸다."""
-        s2, _ = apply(s, Ev.TRANSFER, xfer_at)
+    async def _start_transfer(self, s: Session, ctx: Ctx, c: Candidate, xfer_at: int, now: int, follow: bool = False) -> None:
+        """1구간 열차(c)에서 환승 단계로. xfer_at = 환승역에 내리는(내릴) 시각. 바로 환승 목록을 보낸다.
+        follow: 아직 환승역에 닿지 않았다(xfer_at이 예상). 닿을 때까지 c를 따라가 xfer_at을 고친다(_follow_xfer)."""
+        s2, _ = apply(s, Ev.TRANSFER, xfer_at, train_key=c.key if follow else None)
         self.store.save_session(s2)
         self.store.log_event(s2.id, "transfer", {"from": c.key})
         ctx2 = await self._ctx(s2.chat_id, ctx.sdate, 1, s=s2)
         if ctx2 is not None:
             await self._maybe_poll(s2, ctx2, now)
             await self._tick_transferring(s2, ctx2, now)
+
+    async def _follow_xfer(self, s: Session, sd: date, now: int) -> Session:
+        """12/23: 환승 목록을 '갈아탈 준비'와 함께 먼저 보낸 뒤에도 1구간 열차가 환승역에 닿을 때까지 따라가
+        환승역 도착(xfer_at)을 실시간 지연으로 고친다. 🚶/🏃와 자동 열차는 _tick_transferring이 이 값으로 다시 고른다.
+        닿은 것이 보이거나 예상 도착이 지나면(예전에 도착 때 환승으로 넘어가던 기준) 그 시각으로 정하고 그만 따라간다."""
+        ctx = await self._ctx(s.chat_id, sd, 0, s=s)
+        c = ctx.by_key.get(s.xfer_train or "") if ctx is not None else None
+        if ctx is None or c is None:
+            s2 = replace(s, xfer_train=None)
+        else:
+            await self._maybe_poll(s, ctx, now)
+            at = c.alight_arr + self._delay(ctx, c, now)[0]
+            if ctx.model.arrived(c.train_no, ctx.path[-1]) or now > alight_eta(at) + 60:
+                s2 = replace(s, xfer_at=min(now, at), xfer_train=None)
+            else:
+                s2 = replace(s, xfer_at=at)
+        if s2 != s:
+            self.store.save_session(s2)
+        return s2
 
     async def _tap_board(self, s: Session, sd: date, now: int) -> str | None:
         if s.state in (State.RIDING, State.ALIGHTING):
